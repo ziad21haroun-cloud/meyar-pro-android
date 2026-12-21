@@ -4,6 +4,10 @@ import android.os.Bundle
 import android.os.Build
 import android.os.CancellationSignal
 import android.content.Intent
+import android.provider.ContactsContract
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -32,6 +37,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
+import androidx.compose.material3.Dialog
+import androidx.compose.material3.DialogProperties
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -53,6 +62,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -519,9 +529,12 @@ private fun VoucherDialog(
     var selectedAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showCashBoxDialog by remember { mutableStateOf(false) }
+    var showCashBoxMenu by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf(initialType) }
     var side by remember { mutableStateOf(settings.getString("voucher_default_side", "عليه") ?: "عليه") }
     var amount by remember { mutableStateOf("") }
+    var calculatorExpression by remember { mutableStateOf("") }
+    var showCalculator by remember { mutableStateOf(false) }
     var cashBox by remember { mutableStateOf(cashBoxes.firstOrNull()?.name.orEmpty()) }
     var currency by remember {
         mutableStateOf(settings.getString("default_currency", "YER")?.takeIf { it in getConfiguredCurrencies(context) } ?: "YER")
@@ -529,6 +542,15 @@ private fun VoucherDialog(
     var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val speechInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            amount = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.replace(',', '.')
+                .orEmpty()
+        }
+    }
     LaunchedEffect(cashBoxes) {
         if (cashBox.isBlank() && cashBoxes.isNotEmpty()) cashBox = cashBoxes.first().name
     }
@@ -542,51 +564,81 @@ private fun VoucherDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("سند جديد") },
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 8.dp,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("سند جديد", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (cashBoxes.isNotEmpty()) {
-                    OutlinedTextField(
-                        value = cashBox,
-                        onValueChange = { cashBox = it },
-                        label = { Text("الصندوق") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    TextButton(onClick = { showCashBoxDialog = true }) { Text("＋ إضافة صندوق نقدي") }
-                }
-                if (cashBoxes.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        cashBoxes.take(4).forEach { box ->
-                            FilterChip(
-                                selected = cashBox == box.name,
-                                onClick = {
-                                    cashBox = box.name
-                                    if (!voucherCurrencyEnabled) currency = box.currency
-                                },
-                                label = { Text(box.name) }
+            Column(
+                Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (cashBoxes.isNotEmpty()) {
+                        Box(Modifier.weight(1f)) {
+                            OutlinedTextField(
+                                value = cashBox,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("الصندوق", fontSize = 12.sp) },
+                                trailingIcon = { Text("⌄", fontSize = 15.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(13.dp),
+                                colors = accountFieldColors()
+                            )
+                            Box(Modifier.matchParentSize()) {
+                                TextButton(onClick = { showCashBoxMenu = true }, modifier = Modifier.fillMaxSize()) { }
+                            }
+                            DropdownMenu(
+                                expanded = showCashBoxMenu,
+                                onDismissRequest = { showCashBoxMenu = false }
+                            ) {
+                                cashBoxes.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text("${option.name} • ${option.currency}") },
+                                        onClick = {
+                                            cashBox = option.name
+                                            if (!voucherCurrencyEnabled) currency = option.currency
+                                            showCashBoxMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        TextButton(onClick = { showCashBoxDialog = true }) { Text("＋ صندوق") }
+                    }
+                    if (voucherDateEnabled) {
+                        TextButton(
+                            onClick = {
+                                val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
+                                android.app.DatePickerDialog(
+                                    context,
+                                    { _, year, month, day ->
+                                        dateMillis = Calendar.getInstance().apply {
+                                            set(year, month, day, 12, 0, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }.timeInMillis
+                                    },
+                                    calendar.get(Calendar.YEAR),
+                                    calendar.get(Calendar.MONTH),
+                                    calendar.get(Calendar.DAY_OF_MONTH)
+                                ).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(dateMillis)),
+                                fontSize = 11.sp,
+                                maxLines = 1
                             )
                         }
-                    }
-                }
-                if (voucherDateEnabled) {
-                    TextButton(onClick = {
-                        val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
-                        android.app.DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                dateMillis = Calendar.getInstance().apply {
-                                    set(year, month, day, 12, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }.timeInMillis
-                            },
-                            calendar.get(Calendar.YEAR),
-                            calendar.get(Calendar.MONTH),
-                            calendar.get(Calendar.DAY_OF_MONTH)
-                        ).show()
-                    }) {
-                        Text("التاريخ: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(dateMillis))}")
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -605,11 +657,25 @@ private fun VoucherDialog(
                         OutlinedTextField(
                             value = search,
                             onValueChange = { search = it },
-                            label = { Text("ابحث عن الحساب بالاسم أو الهاتف") },
+                            label = { Text("ابحث عن الاسم هنا", fontSize = 12.sp) },
+                            trailingIcon = {
+                                if (search.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { search = "" },
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.size(32.dp)
+                                    ) { Text("×", fontSize = 17.sp, color = Color.Gray) }
+                                }
+                            },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(13.dp),
+                            colors = accountFieldColors()
                         )
-                        TextButton(onClick = { showAccountDialog = true }) { Text("＋") }
+                        TextButton(
+                            onClick = { showAccountDialog = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) { Text("＋", fontSize = 17.sp) }
                     }
                     if (matches.isNotEmpty()) {
                         LazyColumn(
@@ -655,15 +721,45 @@ private fun VoucherDialog(
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { amount = it; error = null },
-                    label = { Text("المبلغ") },
+                    label = { Text("المبلغ", fontSize = 12.sp) },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    calculatorExpression = amount
+                                    showCalculator = true
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Text("⌗", fontSize = 15.sp, color = Color.Gray) }
+                            IconButton(
+                                onClick = {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                        .putExtra(
+                                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                        )
+                                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
+                                    runCatching { speechInput.launch(intent) }
+                                        .onFailure { error = "الإدخال الصوتي غير متاح على هذا الجهاز" }
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Text("◖", fontSize = 15.sp, color = Color.Gray) }
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp),
+                    colors = accountFieldColors()
                 )
                 if (voucherCurrencyEnabled) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         getConfiguredCurrencies(context).forEach { code ->
-                            FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+                            FilterChip(
+                                selected = currency == code,
+                                onClick = { currency = code },
+                                label = { Text(code, fontSize = 11.sp) }
+                            )
                         }
                     }
                 }
@@ -671,8 +767,12 @@ private fun VoucherDialog(
                     OutlinedTextField(
                         value = description,
                         onValueChange = { description = it },
-                        label = { Text("البيان") },
-                        modifier = Modifier.fillMaxWidth()
+                        label = { Text("البيان", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 1,
+                        maxLines = 2,
+                        shape = RoundedCornerShape(13.dp),
+                        colors = accountFieldColors()
                     )
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -683,6 +783,8 @@ private fun VoucherDialog(
                 if (voucherSidesEnabled || side == "عليه") {
                     Button(
                         enabled = selectedAccount != null && cashBoxCurrencyMatches && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DebitColor),
                         onClick = {
                     val account = selectedAccount
@@ -701,6 +803,8 @@ private fun VoucherDialog(
                 if (voucherSidesEnabled || side == "له") {
                     Button(
                         enabled = selectedAccount != null && cashBoxCurrencyMatches && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CreditColor),
                         onClick = {
                             val account = selectedAccount
@@ -718,11 +822,21 @@ private fun VoucherDialog(
                 }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) { Text("إلغاء", color = Color.Gray) }
+        }
     )
 
     if (showAccountDialog) {
-        AccountDialog(onDismiss = { showAccountDialog = false }, defaultType = "عميل") { name, phone, accountType, limit, box, method, timing, opening, notes ->
+        AccountDialog(
+            onDismiss = { showAccountDialog = false },
+            defaultType = "عميل",
+            cashBoxes = cashBoxes
+        ) { name, phone, accountType, limit, box, method, timing, opening, notes ->
             if (LicenseVerifier.requireWriteAccess(context)) {
                 scope.launch {
                     db.accountingDao().insertAccount(
@@ -740,6 +854,38 @@ private fun VoucherDialog(
                     )
                     showAccountDialog = false
                     search = name
+                }
+
+                if (showCalculator) {
+                    AlertDialog(
+                        onDismissRequest = { showCalculator = false },
+                        shape = RoundedCornerShape(20.dp),
+                        title = { Text("آلة حاسبة", color = MaterialTheme.colorScheme.primary) },
+                        text = {
+                            AccountInput(
+                                calculatorExpression,
+                                { calculatorExpression = it },
+                                "عملية حسابية",
+                                keyboardType = KeyboardType.Decimal
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                shape = RoundedCornerShape(12.dp),
+                                onClick = {
+                                    val result = evaluateSimpleExpression(calculatorExpression)
+                                    if (result == null) {
+                                        error = "أدخل عملية بسيطة مثل 125+20"
+                                    } else {
+                                        amount = result
+                                        showCalculator = false
+                                        error = null
+                                    }
+                                }
+                            ) { Text("استخدام الناتج") }
+                        },
+                        dismissButton = { TextButton(onClick = { showCalculator = false }) { Text("إلغاء") } }
+                    )
                 }
             }
         }
@@ -886,6 +1032,7 @@ private fun AccountsScreen(
     val dao = db.accountingDao()
     val allAccounts by dao.observeAccounts().collectAsState(initial = emptyList())
     val allEntries by dao.observeEntries().collectAsState(initial = emptyList())
+    val cashBoxes by dao.observeCashBoxes().collectAsState(initial = emptyList())
     val accounts = allAccounts.filter { account ->
         when {
             showAllAccounts -> true
@@ -983,6 +1130,7 @@ private fun AccountsScreen(
     if (showAdd) AccountDialog(
         onDismiss = { showAdd = false; editingAccount = null },
         defaultType = editingAccount?.type ?: accountType ?: "عميل",
+        cashBoxes = cashBoxes,
         existingAccount = editingAccount
     ) { name, phone, type, limit, box, method, timing, opening, notes ->
         if (LicenseVerifier.requireWriteAccess(context)) scope.launch {
@@ -1092,60 +1240,238 @@ private fun openAccountMessageComposer(
 private fun AccountDialog(
     onDismiss: () -> Unit,
     defaultType: String = "عميل",
+    cashBoxes: List<CashBoxEntity> = emptyList(),
     existingAccount: AccountEntity? = null,
     onSave: (String, String, String, Double, String, String, String, Double, String) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember(existingAccount) { mutableStateOf(existingAccount?.name ?: "") }
     var phone by remember(existingAccount) { mutableStateOf(existingAccount?.phone ?: "") }
-    var type by remember(existingAccount) { mutableStateOf(existingAccount?.type ?: defaultType) }
+    val type = existingAccount?.type ?: defaultType
     var limit by remember(existingAccount) { mutableStateOf(existingAccount?.creditLimit?.toString().orEmpty()) }
     var box by remember(existingAccount) { mutableStateOf(existingAccount?.defaultCashBox ?: "") }
     var method by remember(existingAccount) { mutableStateOf(existingAccount?.messageMethod ?: "واتساب") }
     var timing by remember(existingAccount) { mutableStateOf(existingAccount?.sendTiming ?: "بعد التأكيد") }
     var opening by remember(existingAccount) { mutableStateOf(existingAccount?.openingBalance?.toString().orEmpty()) }
     var notes by remember(existingAccount) { mutableStateOf(existingAccount?.notes ?: "") }
+    var creditLimitEnabled by remember(existingAccount) {
+        mutableStateOf(existingAccount != null && existingAccount.creditLimit > 0.0)
+    }
+    var openingEnabled by remember(existingAccount) {
+        mutableStateOf(existingAccount != null && existingAccount.openingBalance != 0.0)
+    }
+    var showCashBoxes by remember { mutableStateOf(false) }
     var showExplanation by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existingAccount == null) "إضافة حساب جديد" else "تعديل الحساب") },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    OutlinedTextField(
-                        name,
-                        { name = it },
-                        label = { Text("الاسم") },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = existingAccount == null
-                    )
-                    if (existingAccount != null) Text("اسم الحساب مرتبط بالحركات السابقة ولا يمكن تغييره هنا.", color = Color.Gray, fontSize = 12.sp)
-                }
-                item { OutlinedTextField(phone, { phone = it }, label = { Text("رقم التلفون") }, modifier = Modifier.fillMaxWidth()) }
-                item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { listOf("عميل", "مورد", "موظف").forEach { item -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(type == item, { type = item }); Text(item) } } } }
-                item { OutlinedTextField(limit, { limit = it }, label = { Text("سقف المديونية") }, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(box, { box = it }, label = { Text("الصندوق النقدي الافتراضي") }, modifier = Modifier.fillMaxWidth()) }
-                item { Text("طريقة إرسال الرسائل", fontWeight = FontWeight.Bold) }
-                item { Row { listOf("SMS", "واتساب", "فوري").forEach { channel -> FilterChip(selected = method == channel, onClick = { method = channel }, label = { Text(channel) }, modifier = Modifier.padding(horizontal = 2.dp)) } } }
-                item { Text("إرسال الرسائل بعد الحفظ", fontWeight = FontWeight.Bold) }
-                item { Row { listOf("تلقائي", "بعد التأكيد", "لا ترسل").forEach { option -> FilterChip(selected = timing == option, onClick = { timing = option }, label = { Text(option) }, modifier = Modifier.padding(horizontal = 2.dp)) } } }
-                item { OutlinedTextField(opening, { opening = it }, label = { Text("الرصيد الافتتاحي") }, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(notes, { notes = it }, label = { Text("ملاحظة") }, modifier = Modifier.fillMaxWidth()) }
-            }
-        },
-        confirmButton = {
-            Row {
-                TextButton(onClick = { showExplanation = true }) { Text("شرح") }
-                TextButton(
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        onSave(name.trim(), phone.trim(), type, limit.toDoubleOrNull() ?: 0.0, box.trim(), method.trim(), timing.trim(), opening.toDoubleOrNull() ?: 0.0, notes.trim())
+    val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val contactId = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID))
+                        name = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)).orEmpty()
+                        context.contentResolver.query(
+                            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                            arrayOf(contactId),
+                            null
+                        )?.use { phones ->
+                            if (phones.moveToFirst()) {
+                                phone = phones.getString(
+                                    phones.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                                ).orEmpty()
+                            }
+                        }
                     }
-                ) { Text("حفظ") }
+                }
+            }.onFailure {
+                android.widget.Toast.makeText(context, "تعذر قراءة جهة الاتصال: ${it.message.orEmpty()}", android.widget.Toast.LENGTH_LONG).show()
             }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
-    )
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 440.dp).heightIn(max = 660.dp),
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 8.dp,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                Text(
+                    if (existingAccount == null) "إضافة حساب جديد" else "تعديل الحساب",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false).padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AccountInput(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = "الاسم",
+                                enabled = existingAccount == null,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                enabled = existingAccount == null,
+                                onClick = { contactPicker.launch(null) },
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("♙", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary) }
+                        }
+                        if (existingAccount != null) {
+                            Text("اسم الحساب مرتبط بالحركات السابقة ولا يمكن تغييره هنا.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                    item { AccountInput(phone, { phone = it }, "رقم التلفون", keyboardType = KeyboardType.Phone) }
+                    item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("إضافة سقف مديونية", fontSize = 13.sp)
+                                Text("تحديد الحد الائتماني للحساب", color = Color.Gray, fontSize = 11.sp)
+                            }
+                            Switch(checked = creditLimitEnabled, onCheckedChange = { creditLimitEnabled = it })
+                        }
+                    }
+                    if (creditLimitEnabled) {
+                        item {
+                            AccountInput(
+                                limit,
+                                { limit = it },
+                                "سقف المديونية",
+                                keyboardType = KeyboardType.Decimal
+                            )
+                        }
+                    }
+                    item {
+                        Box {
+                            OutlinedTextField(
+                                value = box,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("الصندوق النقدي الافتراضي") },
+                                trailingIcon = { Text("⌄", color = MaterialTheme.colorScheme.primary) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = accountFieldColors()
+                            )
+                            Box(Modifier.matchParentSize()) {
+                                TextButton(
+                                    onClick = { showCashBoxes = true },
+                                    modifier = Modifier.fillMaxSize()
+                                ) { }
+                            }
+                            DropdownMenu(
+                                expanded = showCashBoxes,
+                                onDismissRequest = { showCashBoxes = false }
+                            ) {
+                                cashBoxes.forEach { cashBox ->
+                                    DropdownMenuItem(
+                                        text = { Text("${cashBox.name} • ${cashBox.currency}") },
+                                        onClick = {
+                                            box = cashBox.name
+                                            showCashBoxes = false
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(text = { Text("بدون صندوق افتراضي") }, onClick = {
+                                    box = ""
+                                    showCashBoxes = false
+                                })
+                            }
+                        }
+                    }
+                    item { Text("طريقة إرسال الرسائل", fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            listOf("SMS", "واتساب", "فوري").forEach { channel ->
+                                FilterChip(
+                                    selected = method == channel,
+                                    onClick = { method = channel },
+                                    label = { Text(channel, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+                    item { Text("إرسال الرسائل بعد الحفظ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            listOf("تلقائي", "بعد التأكيد", "لا ترسل").forEach { option ->
+                                FilterChip(
+                                    selected = timing == option,
+                                    onClick = { timing = option },
+                                    label = { Text(option, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("إضافة رصيد افتتاحي", Modifier.weight(1f), fontSize = 13.sp)
+                            Switch(checked = openingEnabled, onCheckedChange = { openingEnabled = it })
+                        }
+                    }
+                    if (openingEnabled) {
+                        item {
+                            AccountInput(
+                                opening,
+                                { opening = it },
+                                "الرصيد الافتتاحي",
+                                keyboardType = KeyboardType.Decimal
+                            )
+                        }
+                    }
+                    item {
+                        AccountInput(
+                            notes,
+                            { notes = it },
+                            "ملاحظة",
+                            minLines = 2
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showExplanation = true }) { Text("شرح") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("إلغاء", color = Color.Gray) }
+                    Button(
+                        enabled = name.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        onClick = {
+                            onSave(
+                                name.trim(),
+                                phone.trim(),
+                                type,
+                                if (creditLimitEnabled) limit.toDoubleOrNull() ?: 0.0 else 0.0,
+                                box.trim(),
+                                method.trim(),
+                                timing.trim(),
+                                if (openingEnabled) opening.toDoubleOrNull() ?: 0.0 else 0.0,
+                                notes.trim()
+                            )
+                        }
+                    ) { Text("حفظ") }
+                }
+            }
+        }
+    }
 
     if (showExplanation) {
         AlertDialog(
@@ -1155,6 +1481,55 @@ private fun AccountDialog(
             confirmButton = { TextButton(onClick = { showExplanation = false }) { Text("حسناً") } }
         )
     }
+}
+
+@Composable
+private fun AccountInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    enabled: Boolean = true,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    minLines: Int = 1
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, fontSize = 13.sp) },
+        modifier = modifier,
+        enabled = enabled,
+        minLines = minLines,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        shape = RoundedCornerShape(14.dp),
+        colors = accountFieldColors()
+    )
+}
+
+@Composable
+private fun accountFieldColors() = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.04f),
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+)
+
+private fun evaluateSimpleExpression(expression: String): String? {
+    val value = expression.trim().replace(',', '.')
+    value.toDoubleOrNull()?.takeIf(Double::isFinite)?.let { return it.toString() }
+    val match = Regex("""^(-?\d+(?:\.\d+)?)\s*([+\-*/])\s*(-?\d+(?:\.\d+)?)$""")
+        .matchEntire(value) ?: return null
+    val first = match.groupValues[1].toDoubleOrNull() ?: return null
+    val second = match.groupValues[3].toDoubleOrNull() ?: return null
+    val result = when (match.groupValues[2]) {
+        "+" -> first + second
+        "-" -> first - second
+        "*" -> first * second
+        "/" -> if (second != 0.0) first / second else return null
+        else -> return null
+    }
+    return result.takeIf(Double::isFinite)?.toString()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
