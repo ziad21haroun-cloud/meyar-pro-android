@@ -84,7 +84,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.DisposableEffect
 import com.meyarpro.app.data.AccountEntity
+import com.meyarpro.app.data.AuditLogEntity
+import com.meyarpro.app.data.BranchEntity
 import com.meyarpro.app.data.CashBoxEntity
+import com.meyarpro.app.data.StaffRoleEntity
 import com.meyarpro.app.data.JournalHeaderEntity
 import com.meyarpro.app.data.JournalLineEntity
 import com.meyarpro.app.data.LedgerEntryEntity
@@ -216,7 +219,7 @@ private val accountCards = listOf(
     AccountCard("الديون", "◈"), AccountCard("الصرفيات", "↗"), AccountCard("أخرى", "⋯")
 )
 private val drawerSections = listOf(
-    DrawerSection("عام", listOf("الرسائل الفورية SMS", "الرسائل الفورية والواتساب", "التقارير", "عروض الأسعار", "الطلبيات", "سلة المحذوفات", "البيانات الشخصية", "تصميم المستندات والمعاينة", "الإعدادات")),
+    DrawerSection("عام", listOf("لوحة المعلومات", "الرسائل الفورية SMS", "الرسائل الفورية والواتساب", "التقارير", "عروض الأسعار", "الطلبيات", "سلة المحذوفات", "البيانات الشخصية", "تصميم المستندات والمعاينة", "الفروع والموظفون", "الإعدادات")),
     DrawerSection("المخازن", listOf("الكاشير", "المخازن", "التحويلات المخزنية", "الجرد المخزني", "تدقيق أسعار صرف الفواتير", "معالجة الأرباح السابقة", "تحديث أسعار الأصناف", "تقارير الربح", "الأصناف", "استيراد الأصناف من إكسل")),
     DrawerSection("الحسابات", listOf("دليل الحسابات", "العملات", "استيراد الحسابات من إكسل")),
     DrawerSection("النسخ الاحتياطي", listOf("حفظ نسخة على الهاتف", "حفظ نسخة على تلجرام", "مشاركة نسخة", "جوجل درايف")),
@@ -316,6 +319,8 @@ private fun MeyarApp(db: MeyarDatabase) {
             else -> {
             when (screen) {
             "الرئيسية" -> MeyarHome(onMenu = { scope.launch { drawerState.open() } }, onNavigate = { screen = it }, db = db)
+            "لوحة المعلومات" -> ProfessionalDashboard(db, onBack = { screen = "الرئيسية" })
+            "الفروع والموظفون" -> BranchesAndRolesScreen(db, onBack = { screen = "الإعدادات" })
             "الحساب السحابي" -> CloudAccountScreen(onBack = {
                 screen = if (activationLogin) "تفعيل التطبيق" else "الرئيسية"
                 activationLogin = false
@@ -2205,6 +2210,259 @@ private fun SimpleScreen(title: String, db: MeyarDatabase, onBack: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val dao = remember(db) { db.accountingDao() }
+    val invoices by dao.observeInvoices().collectAsState(initial = emptyList())
+    val accounts by dao.observeAccounts().collectAsState(initial = emptyList())
+    val items by dao.observeItems().collectAsState(initial = emptyList())
+    val entries by dao.observeEntries().collectAsState(initial = emptyList())
+    val now = Calendar.getInstance()
+    val monthStart = Calendar.getInstance().apply {
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val previousMonthStart = Calendar.getInstance().apply {
+        timeInMillis = monthStart
+        add(Calendar.MONTH, -1)
+    }.timeInMillis
+    val salesThisMonth = invoices.filter {
+        !it.deleted && it.type == "مبيعات" && it.dateMillis >= monthStart
+    }.sumOf { it.total }
+    val salesPreviousMonth = invoices.filter {
+        !it.deleted && it.type == "مبيعات" &&
+            it.dateMillis >= previousMonthStart && it.dateMillis < monthStart
+    }.sumOf { it.total }
+    val salesGrowth = if (salesPreviousMonth > 0.0) {
+        ((salesThisMonth - salesPreviousMonth) / salesPreviousMonth * 100.0)
+    } else 0.0
+    val debit = entries.filter { it.deleted.not() }.sumOf { it.debit }
+    val credit = entries.filter { it.deleted.not() }.sumOf { it.credit }
+    val receivables = accounts.filter { it.deleted.not() && it.type.contains("عميل") }
+        .sumOf { it.openingBalance }
+    val lowStockCount = items.count { it.deleted.not() && it.minStock > 0.0 }
+    val defaultCurrency = context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
+        .getString("default_currency", "YER") ?: "YER"
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("لوحة المعلومات") }, navigationIcon = {
+                TextButton(onClick = onBack) { Text("→") }
+            })
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text("مؤشرات المتجر", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = MeyarGreen)
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(Modifier.weight(1f)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("مبيعات الشهر", color = Color.Gray)
+                            Text(formatNumber(salesThisMonth), fontWeight = FontWeight.Bold, color = MeyarGreen)
+                        }
+                    }
+                    Card(Modifier.weight(1f)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("نمو الشهر", color = Color.Gray)
+                            Text("${formatNumber(salesGrowth)}%", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(Modifier.weight(1f)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("الديون والأرصدة", color = Color.Gray)
+                            Text(formatNumber(receivables), fontWeight = FontWeight.Bold, color = MeyarGreen)
+                        }
+                    }
+                    Card(Modifier.weight(1f)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("أصناف محددة تنبيهاً", color = Color.Gray)
+                            Text("$lowStockCount", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ملخص المحاسبة", fontWeight = FontWeight.Bold, color = MeyarGreen)
+                        Text("إجمالي المدين: ${formatNumber(debit)} $defaultCurrency")
+                        Text("إجمالي الدائن: ${formatNumber(credit)} $defaultCurrency")
+                        val balanced = kotlin.math.abs(debit - credit) < 0.000001
+                        Text(
+                            if (balanced) "الميزان متوازن" else "يوجد فرق ميزان يحتاج مراجعة",
+                            color = if (balanced) MeyarGreen else DebitColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            item {
+                Text(
+                    "أداء المبيعات: الشهر الحالي ${formatNumber(salesThisMonth)} مقابل ${formatNumber(salesPreviousMonth)} في الشهر السابق",
+                    color = Color.Gray
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val dao = remember(db) { db.accountingDao() }
+    val scope = rememberCoroutineScope()
+    val branches by dao.observeBranches().collectAsState(initial = emptyList())
+    val roles by dao.observeStaffRoles().collectAsState(initial = emptyList())
+    var branchName by remember { mutableStateOf("") }
+    var branchAddress by remember { mutableStateOf("") }
+    var staffName by remember { mutableStateOf("") }
+    var roleName by remember { mutableStateOf("كاشير") }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("الفروع والموظفون") }, navigationIcon = {
+                TextButton(onClick = onBack) { Text("→") }
+            })
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item { Text("الفروع", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                OutlinedTextField(
+                    value = branchName,
+                    onValueChange = { branchName = it },
+                    label = { Text("اسم الفرع") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = branchAddress,
+                    onValueChange = { branchAddress = it },
+                    label = { Text("عنوان الفرع") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                Button(
+                    enabled = branchName.trim().isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val deviceId = runCatching {
+                            com.meyarpro.app.cloud.DeviceIdentity.get(context)
+                        }.getOrDefault("")
+                        scope.launch {
+                            dao.insertBranch(
+                                BranchEntity(
+                                    name = branchName.trim(),
+                                    address = branchAddress.trim(),
+                                    deviceId = deviceId
+                                )
+                            )
+                            dao.insertAuditLog(
+                                AuditLogEntity(
+                                    action = "إضافة",
+                                    entityType = "فرع",
+                                    entityId = branchName.trim(),
+                                    deviceId = deviceId,
+                                    newValue = branchAddress.trim()
+                                )
+                            )
+                        }
+                        branchName = ""
+                        branchAddress = ""
+                    }
+                ) { Text("إضافة فرع") }
+            }
+            items(branches) { branch ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(branch.name, fontWeight = FontWeight.Bold)
+                        if (branch.address.isNotBlank()) Text(branch.address, color = Color.Gray)
+                    }
+                }
+            }
+            item { Text("الموظفون والصلاحيات", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                OutlinedTextField(
+                    value = staffName,
+                    onValueChange = { staffName = it },
+                    label = { Text("اسم الموظف") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("مدير", "محاسب", "كاشير", "مخزن").forEach { role ->
+                        FilterChip(
+                            selected = roleName == role,
+                            onClick = { roleName = role },
+                            label = { Text(role) }
+                        )
+                    }
+                }
+            }
+            item {
+                Button(
+                    enabled = staffName.trim().isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val deviceId = runCatching {
+                            com.meyarpro.app.cloud.DeviceIdentity.get(context)
+                        }.getOrDefault("")
+                        scope.launch {
+                            dao.insertStaffRole(
+                                StaffRoleEntity(
+                                    staffName = staffName.trim(),
+                                    role = roleName,
+                                    deviceId = deviceId
+                                )
+                            )
+                            dao.insertAuditLog(
+                                AuditLogEntity(
+                                    action = "إضافة صلاحية",
+                                    entityType = "موظف",
+                                    entityId = staffName.trim(),
+                                    staffName = staffName.trim(),
+                                    deviceId = deviceId,
+                                    newValue = roleName
+                                )
+                            )
+                        }
+                        staffName = ""
+                    }
+                ) { Text("حفظ الموظف والصلاحية") }
+            }
+            items(roles) { role ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(role.staffName, fontWeight = FontWeight.Bold)
+                        Text(role.role, color = MeyarGreen)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun SettingsScreen(
     onBack: () -> Unit,
     onNavigate: (String) -> Unit,
@@ -2395,7 +2653,7 @@ private fun SettingsScreen(
             item { Text("إعدادات وأدوات إضافية", fontWeight = FontWeight.Bold, color = MeyarGreen) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("العملات", "النسخ الاحتياطي", "البيانات الشخصية", "تصميم المستندات والمعاينة", "خادم الويب المحلي")
+                    listOf("العملات", "الفروع والموظفون", "النسخ الاحتياطي", "البيانات الشخصية", "تصميم المستندات والمعاينة", "خادم الويب المحلي")
                         .forEach { destination ->
                             TextButton(
                                 modifier = Modifier.fillMaxWidth(),

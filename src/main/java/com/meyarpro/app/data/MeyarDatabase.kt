@@ -18,9 +18,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WarehouseEntity::class,
         StockMovementEntity::class,
         InvoiceEntity::class,
-        InvoiceLineEntity::class
+        InvoiceLineEntity::class,
+        BranchEntity::class,
+        StaffRoleEntity::class,
+        AuditLogEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class MeyarDatabase : RoomDatabase() {
@@ -263,6 +266,26 @@ abstract class MeyarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `branches` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `address` TEXT NOT NULL, `phone` TEXT NOT NULL, `active` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncId` TEXT NOT NULL DEFAULT '', `deviceId` TEXT NOT NULL DEFAULT '', `operationId` TEXT NOT NULL DEFAULT '')"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `staff_roles` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `staffName` TEXT NOT NULL, `role` TEXT NOT NULL, `pinHash` TEXT NOT NULL, `active` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncId` TEXT NOT NULL DEFAULT '', `deviceId` TEXT NOT NULL DEFAULT '', `operationId` TEXT NOT NULL DEFAULT '')"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audit_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `action` TEXT NOT NULL, `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL, `staffName` TEXT NOT NULL, `previousValue` TEXT NOT NULL, `newValue` TEXT NOT NULL, `dateMillis` INTEGER NOT NULL, `deviceId` TEXT NOT NULL, `operationId` TEXT NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_branches_syncId` ON `branches` (`syncId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_staff_roles_syncId` ON `staff_roles` (`syncId`)"
+                )
+            }
+        }
+
         fun create(context: Context): MeyarDatabase = Room.databaseBuilder(
             context.applicationContext,
             MeyarDatabase::class.java,
@@ -275,7 +298,8 @@ abstract class MeyarDatabase : RoomDatabase() {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
-            MIGRATION_8_9
+            MIGRATION_8_9,
+            MIGRATION_9_10
         ).build()
     }
 }

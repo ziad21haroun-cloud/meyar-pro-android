@@ -38,7 +38,7 @@ create table if not exists public.sync_records (
     check (entity_type in (
         'accounts', 'cash_boxes', 'ledger_entries', 'journal_headers',
         'journal_lines', 'items', 'warehouses', 'stock_movements',
-        'invoices', 'invoice_lines'
+        'invoices', 'invoice_lines', 'branches', 'staff_roles'
     ))
 );
 create index if not exists sync_records_user_updated_idx
@@ -236,7 +236,7 @@ begin
             or sync_item.value ->> 'entity_type' not in (
                 'accounts', 'cash_boxes', 'ledger_entries', 'journal_headers',
                 'journal_lines', 'items', 'warehouses', 'stock_movements',
-                'invoices', 'invoice_lines'
+                'invoices', 'invoice_lines', 'branches', 'staff_roles'
             )
             or nullif(sync_item.value ->> 'record_id', '') is null
             or jsonb_typeof(sync_item.value -> 'payload') is distinct from 'object'

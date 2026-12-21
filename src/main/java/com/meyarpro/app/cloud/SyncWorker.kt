@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.room.withTransaction
 import com.meyarpro.app.data.AccountEntity
+import com.meyarpro.app.data.BranchEntity
 import com.meyarpro.app.data.CashBoxEntity
 import com.meyarpro.app.data.InvoiceEntity
 import com.meyarpro.app.data.InvoiceLineEntity
@@ -21,6 +22,7 @@ import com.meyarpro.app.data.JournalLineEntity
 import com.meyarpro.app.data.LedgerEntryEntity
 import com.meyarpro.app.data.MeyarDatabase
 import com.meyarpro.app.data.StockMovementEntity
+import com.meyarpro.app.data.StaffRoleEntity
 import com.meyarpro.app.data.WarehouseEntity
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
@@ -230,7 +232,9 @@ private class LocalSnapshot private constructor(
     private val warehouses: List<WarehouseEntity>,
     private val stock: List<StockMovementEntity>,
     private val invoices: List<InvoiceEntity>,
-    private val invoiceLines: List<InvoiceLineEntity>
+    private val invoiceLines: List<InvoiceLineEntity>,
+    private val branches: List<BranchEntity>,
+    private val staffRoles: List<StaffRoleEntity>
 ) {
     companion object {
         suspend fun load(dao: com.meyarpro.app.data.AccountingDao) = LocalSnapshot(
@@ -243,7 +247,9 @@ private class LocalSnapshot private constructor(
             warehouses = dao.allWarehousesForSync(),
             stock = dao.allStockMovementsForSync(),
             invoices = dao.allInvoicesForSync(),
-            invoiceLines = dao.allInvoiceLinesForSync()
+            invoiceLines = dao.allInvoiceLinesForSync(),
+            branches = dao.allBranchesForSync(),
+            staffRoles = dao.allStaffRolesForSync()
         )
     }
 
@@ -266,6 +272,8 @@ private class LocalSnapshot private constructor(
             stock.forEach { add(record("stock_movements", it.syncId, it.updatedAt, it.deleted, it.deviceId.ifBlank { deviceId }, it.operationId, stockJson(it, itemIds, warehouseIds, invoiceIds))) }
             invoices.forEach { add(record("invoices", it.syncId, it.updatedAt, it.deleted, it.deviceId.ifBlank { deviceId }, it.operationId, invoiceJson(it, warehouseIds))) }
             invoiceLines.forEach { add(record("invoice_lines", it.syncId, it.updatedAt, it.deleted, it.deviceId.ifBlank { deviceId }, it.operationId, invoiceLineJson(it, itemIds, invoiceIds))) }
+            branches.forEach { add(record("branches", it.syncId, it.updatedAt, it.deleted, it.deviceId.ifBlank { deviceId }, it.operationId, branchJson(it))) }
+            staffRoles.forEach { add(record("staff_roles", it.syncId, it.updatedAt, it.deleted, it.deviceId.ifBlank { deviceId }, it.operationId, staffRoleJson(it))) }
         }
     }
 
@@ -275,7 +283,8 @@ private class LocalSnapshot private constructor(
     ) {
         val orderedTypes = listOf(
             "accounts", "cash_boxes", "items", "warehouses", "journal_headers",
-            "invoices", "ledger_entries", "journal_lines", "stock_movements", "invoice_lines"
+            "invoices", "ledger_entries", "journal_lines", "stock_movements", "invoice_lines",
+            "branches", "staff_roles"
         )
         val records = (0 until incoming.length()).map { incoming.getJSONObject(it) }
             .sortedBy { orderedTypes.indexOf(it.optString("entity_type")).let { index -> if (index < 0) Int.MAX_VALUE else index } }
@@ -355,6 +364,18 @@ private class LocalSnapshot private constructor(
                         dao.upsertSyncedInvoiceLine(json.invoiceLine(old?.id ?: 0L, invoiceId, itemId, syncId, updatedAt, deleted, deviceId, operationId))
                     }
                 }
+                "branches" -> {
+                    val old = dao.branchBySyncId(syncId)
+                    if (old == null || old.updatedAt < updatedAt) {
+                        dao.upsertSyncedBranch(json.branch(old?.id ?: 0L, syncId, updatedAt, deleted, deviceId, operationId))
+                    }
+                }
+                "staff_roles" -> {
+                    val old = dao.staffRoleBySyncId(syncId)
+                    if (old == null || old.updatedAt < updatedAt) {
+                        dao.upsertSyncedStaffRole(json.staffRole(old?.id ?: 0L, syncId, updatedAt, deleted, deviceId, operationId))
+                    }
+                }
             }
         }
     }
@@ -417,6 +438,12 @@ private fun invoiceLineJson(a: InvoiceLineEntity, itemIds: Map<Long, String>, in
     .put("quantity", a.quantity).put("unit_price", a.unitPrice).put("cost_price", a.costPrice)
     .put("discount_amount", a.discountAmount).put("tax_amount", a.taxAmount)
 
+private fun branchJson(a: BranchEntity) = JSONObject()
+    .put("name", a.name).put("address", a.address).put("phone", a.phone).put("active", a.active)
+
+private fun staffRoleJson(a: StaffRoleEntity) = JSONObject()
+    .put("staff_name", a.staffName).put("role", a.role).put("pin_hash", a.pinHash).put("active", a.active)
+
 private fun JSONObject.account(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     AccountEntity(id, optString("name"), optString("phone"), optString("type"), optDouble("credit_limit"),
         optString("default_cash_box"), optString("message_method"), optString("send_timing"),
@@ -462,6 +489,20 @@ private fun JSONObject.invoiceLine(
     id: Long, invoiceId: Long, itemId: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String
 ) = InvoiceLineEntity(id, invoiceId, itemId, optDouble("quantity"), optDouble("unit_price"), optDouble("cost_price"),
     optDouble("discount_amount"), optDouble("tax_amount"), updated, deleted, syncId, device, operationId)
+
+private fun JSONObject.branch(
+    id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String
+) = BranchEntity(
+    id, optString("name"), optString("address"), optString("phone"), optBoolean("active", true),
+    updated, deleted, syncId, device, operationId
+)
+
+private fun JSONObject.staffRole(
+    id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String
+) = StaffRoleEntity(
+    id, optString("staff_name"), optString("role"), optString("pin_hash"), optBoolean("active", true),
+    updated, deleted, syncId, device, operationId
+)
 
 private fun JSONObject.optNullableLong(key: String): Long? =
     if (isNull(key)) null else optLong(key)

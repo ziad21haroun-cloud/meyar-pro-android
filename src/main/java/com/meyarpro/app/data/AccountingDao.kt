@@ -538,4 +538,46 @@ interface AccountingDao {
             )
         })
     }
+
+    @Query("SELECT * FROM branches WHERE deleted = 0 ORDER BY name")
+    fun observeBranches(): Flow<List<BranchEntity>>
+
+    @Insert
+    suspend fun insertBranch(branch: BranchEntity): Long
+
+    @Upsert
+    suspend fun upsertBranch(branch: BranchEntity)
+
+    @Query("SELECT * FROM staff_roles WHERE deleted = 0 AND active = 1 ORDER BY staffName")
+    fun observeStaffRoles(): Flow<List<StaffRoleEntity>>
+
+    @Insert
+    suspend fun insertStaffRole(role: StaffRoleEntity): Long
+
+    @Upsert
+    suspend fun upsertStaffRole(role: StaffRoleEntity)
+
+    @Query("SELECT * FROM branches")
+    suspend fun allBranchesForSync(): List<BranchEntity>
+
+    @Query("SELECT * FROM branches WHERE syncId = :syncId LIMIT 1")
+    suspend fun branchBySyncId(syncId: String): BranchEntity?
+
+    @Upsert
+    suspend fun upsertSyncedBranch(branch: BranchEntity)
+
+    @Query("SELECT * FROM staff_roles")
+    suspend fun allStaffRolesForSync(): List<StaffRoleEntity>
+
+    @Query("SELECT * FROM staff_roles WHERE syncId = :syncId LIMIT 1")
+    suspend fun staffRoleBySyncId(syncId: String): StaffRoleEntity?
+
+    @Upsert
+    suspend fun upsertSyncedStaffRole(role: StaffRoleEntity)
+
+    @Insert
+    suspend fun insertAuditLog(log: AuditLogEntity): Long
+
+    @Query("SELECT * FROM audit_logs ORDER BY dateMillis DESC LIMIT :limit")
+    suspend fun recentAuditLogs(limit: Int = 100): List<AuditLogEntity>
 }
