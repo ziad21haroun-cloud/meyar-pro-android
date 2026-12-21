@@ -51,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -162,14 +163,32 @@ class MainActivity : ComponentActivity() {
             GoogleDriveBackupScheduler.schedule(this)
         }
         setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                MaterialTheme(colorScheme = lightColorScheme(
-                    primary = MeyarGreen,
+            val themeSettings = getSharedPreferences("meyar_settings", MODE_PRIVATE)
+            val themeMode = themeSettings.getString("theme_mode", "أخضر") ?: "أخضر"
+            val (primary, secondary, background) = when (themeMode) {
+                "أزرق" -> Triple(Color(0xFF315F8B), Color(0xFF4F7EA8), Color(0xFFF4F7FA))
+                "بنفسجي" -> Triple(Color(0xFF6650A4), Color(0xFF8069BE), Color(0xFFF7F5FB))
+                else -> Triple(MeyarGreen, Color(0xFF3B806D), PageBackground)
+            }
+            val isDark = themeMode == "داكن"
+            val colorScheme = if (isDark) {
+                darkColorScheme(
+                    primary = Color(0xFF71C7AC),
+                    secondary = Color(0xFF55A78F),
+                    background = Color(0xFF111816),
+                    surface = Color(0xFF1A2421)
+                )
+            } else {
+                lightColorScheme(
+                    primary = primary,
                     onPrimary = Color.White,
-                    secondary = Color(0xFF3B806D),
-                    background = PageBackground,
+                    secondary = secondary,
+                    background = background,
                     surface = Color.White
-                ), shapes = androidx.compose.material3.Shapes(
+                )
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme(colorScheme = colorScheme, shapes = androidx.compose.material3.Shapes(
                     extraSmall = RoundedCornerShape(8.dp),
                     small = RoundedCornerShape(12.dp),
                     medium = RoundedCornerShape(16.dp),
@@ -2203,6 +2222,10 @@ private fun SettingsScreen(
     var voucherCurrency by remember { mutableStateOf(prefs.getBoolean("voucher_show_currency", true)) }
     var voucherSides by remember { mutableStateOf(prefs.getBoolean("voucher_show_sides", true)) }
     var defaultSide by remember { mutableStateOf(prefs.getString("voucher_default_side", "عليه") ?: "عليه") }
+    var themeMode by remember { mutableStateOf(prefs.getString("theme_mode", "أخضر") ?: "أخضر") }
+    var defaultCurrency by remember {
+        mutableStateOf(prefs.getString("default_currency", "YER")?.takeIf { it in getConfiguredCurrencies(context) } ?: "YER")
+    }
     var appLockEnabled by remember { mutableStateOf(AppLockSettings.isEnabled(context)) }
     var biometricEnabled by remember { mutableStateOf(AppLockSettings.isBiometricEnabled(context)) }
     var showPinSetup by remember { mutableStateOf(false) }
@@ -2218,6 +2241,37 @@ private fun SettingsScreen(
             Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item { Text("المظهر والألوان", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("أخضر", "أزرق", "بنفسجي", "داكن").forEach { mode ->
+                        FilterChip(
+                            selected = themeMode == mode,
+                            onClick = {
+                                themeMode = mode
+                                prefs.edit().putString("theme_mode", mode).apply()
+                                (context as? ComponentActivity)?.recreate()
+                            },
+                            label = { Text(mode) }
+                        )
+                    }
+                }
+            }
+            item { Text("العملة الافتراضية", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    getConfiguredCurrencies(context).forEach { currency ->
+                        FilterChip(
+                            selected = defaultCurrency == currency,
+                            onClick = {
+                                defaultCurrency = currency
+                                prefs.edit().putString("default_currency", currency).apply()
+                            },
+                            label = { Text(currency) }
+                        )
+                    }
+                }
+            }
             item { Text("الأمان والخصوصية", fontWeight = FontWeight.Bold, color = MeyarGreen) }
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

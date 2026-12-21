@@ -113,6 +113,8 @@ internal fun ActivationScreen(
                         }
                     } else if (hasValidTrial) {
                         Text("✓ الفترة التجريبية فعالة", color = ActivationGreen, fontWeight = FontWeight.Bold)
+                    } else if (used >= limit) {
+                        Text("انتهت الفترة التجريبية", color = ActivationRed, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     } else {
                         Text("غير مفعل", color = ActivationRed, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     }
@@ -128,7 +130,7 @@ internal fun ActivationScreen(
                 }
             }
 
-            Text("معرّف الجهاز (Android ID)", modifier = Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold)
+            Text("رقم الجهاز الفعلي (Android ID)", modifier = Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = deviceId ?: "تعذر قراءة معرّف Android",
                 onValueChange = {},
@@ -197,7 +199,10 @@ internal fun ActivationScreen(
                     if (id == null) {
                         message = "تعذر قراءة معرّف Android على هذا الجهاز"
                     } else {
-                        val text = Uri.encode("مرحباً، أرجو تفعيل تطبيق معيار برو.\nمعرّف الجهاز: $id")
+                        val model = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                        val text = Uri.encode(
+                            "مرحباً، أحتاج تفعيل تطبيق معيار برو.\nرقم الجهاز الفعلي (Android ID): $id\nالجهاز: $model"
+                        )
                         val intent = Intent(
                             Intent.ACTION_VIEW,
                             Uri.parse("https://wa.me/${DeveloperContact.PHONE}?text=$text")
