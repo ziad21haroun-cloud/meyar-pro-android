@@ -186,12 +186,137 @@ interface AccountingDao {
     suspend fun insertLedgerEntries(entries: List<LedgerEntryEntity>)
 
     @Transaction
+    suspend fun insertBalancedEntries(entries: List<LedgerEntryEntity>) {
+        require(entries.size >= 2) { "يجب أن يحتوي القيد على طرفين على الأقل" }
+        val operationId = entries.first().operationId
+        require(entries.all { entry ->
+            entry.operationId == operationId &&
+                entry.amount > 0.0 &&
+                entry.amount.isFinite() &&
+                entry.currency.isNotBlank() &&
+                entry.debit.isFinite() &&
+                entry.credit.isFinite() &&
+                entry.debit >= 0.0 &&
+                entry.credit >= 0.0 &&
+                (entry.debit > 0.0).xor(entry.credit > 0.0) &&
+                entry.amount == (if (entry.debit > 0.0) entry.debit else entry.credit)
+        }) {
+            "تحقق من مبلغ وجهة كل طرف ورقم العملية"
+        }
+        val balanced = entries.groupBy { it.currency }.all { (_, currencyEntries) ->
+            val debit = currencyEntries.sumOf { it.debit }
+            val credit = currencyEntries.sumOf { it.credit }
+            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+        }
+        require(balanced) { "القيد غير متوازن لكل عملة" }
+        insertLedgerEntries(entries)
+    }
+
+    @Transaction
+    suspend fun insertTransferEntries(
+        sourceEntry: LedgerEntryEntity,
+        destinationEntry: LedgerEntryEntity
+    ) {
+        require(sourceEntry.operationId == destinationEntry.operationId) {
+            "يجب أن ينتمي طرفا العملية إلى رقم العملية نفسه"
+        }
+        require(
+            sourceEntry.accountName.isNotBlank() &&
+                destinationEntry.accountName.isNotBlank() &&
+                sourceEntry.accountName != destinationEntry.accountName
+        ) {
+            "يجب تحديد مصدر ووجهة مختلفين للعملية"
+        }
+        require(sourceEntry.credit > 0.0 && sourceEntry.credit.isFinite() &&
+            sourceEntry.debit == 0.0 && sourceEntry.amount == sourceEntry.credit
+        ) {
+            "يجب تسجيل مبلغ المصدر كطرف دائن"
+        }
+        require(destinationEntry.debit > 0.0 && destinationEntry.debit.isFinite() &&
+            destinationEntry.credit == 0.0 && destinationEntry.amount == destinationEntry.debit
+        ) {
+            "يجب تسجيل مبلغ الوجهة كطرف مدين"
+        }
+        require(sourceEntry.currency.isNotBlank() && destinationEntry.currency.isNotBlank())
+        val expectedDestinationAmount = if (sourceEntry.currency == destinationEntry.currency) {
+            require(sourceEntry.exchangeRate == 1.0) {
+                "لا يُسمح بسعر صرف مختلف عند استخدام العملة نفسها"
+            }
+            sourceEntry.credit
+        } else {
+            require(sourceEntry.exchangeRate > 0.0 && sourceEntry.exchangeRate.isFinite()) {
+                "سعر الصرف يجب أن يكون موجباً وصالحاً"
+            }
+            sourceEntry.credit * sourceEntry.exchangeRate
+        }
+        require(
+            expectedDestinationAmount.isFinite() &&
+                kotlin.math.abs(expectedDestinationAmount - destinationEntry.debit) <=
+                maxOf(0.000001, expectedDestinationAmount * 0.000001)
+        ) {
+            "مبلغا طرفي العملية غير متوازنين وفق سعر الصرف"
+        }
+        val entries = if (sourceEntry.currency == destinationEntry.currency) {
+            listOf(sourceEntry, destinationEntry)
+        } else {
+            listOf(
+                sourceEntry,
+                destinationEntry,
+                sourceEntry.copy(
+                    kind = "مقاصة صرف عملات",
+                    accountName = "مقاصة الصرف ${sourceEntry.currency}",
+                    counterpartyName = sourceEntry.accountName,
+                    cashBoxName = "",
+                    amount = sourceEntry.credit,
+                    debit = sourceEntry.credit,
+                    credit = 0.0,
+                    exchangeRate = 1.0
+                ),
+                destinationEntry.copy(
+                    kind = "مقاصة صرف عملات",
+                    accountName = "مقاصة الصرف ${destinationEntry.currency}",
+                    counterpartyName = destinationEntry.accountName,
+                    cashBoxName = "",
+                    amount = destinationEntry.debit,
+                    debit = 0.0,
+                    credit = destinationEntry.debit,
+                    exchangeRate = 1.0
+                )
+            )
+        }
+        insertBalancedEntries(entries)
+    }
+
+    @Transaction
     suspend fun insertInvoiceWithDetails(
         invoice: InvoiceEntity,
         lines: List<InvoiceLineEntity>,
         movements: List<StockMovementEntity>,
         ledgerEntries: List<LedgerEntryEntity>
     ): Long {
+        require(ledgerEntries.isNotEmpty()) { "الفاتورة تحتاج إلى قيود محاسبية" }
+        require(ledgerEntries.all { entry ->
+            val hasDebit = entry.debit > 0.0
+            val hasCredit = entry.credit > 0.0
+            entry.amount > 0.0 &&
+                entry.amount.isFinite() &&
+                entry.currency.isNotBlank() &&
+                entry.debit.isFinite() &&
+                entry.credit.isFinite() &&
+                entry.debit >= 0.0 &&
+                entry.credit >= 0.0 &&
+                hasDebit.xor(hasCredit) &&
+                entry.amount == (if (hasDebit) entry.debit else entry.credit)
+        }) {
+            "يجب أن يحتوي كل سطر محاسبي على مبلغ صالح في جهة واحدة فقط"
+        }
+        val balanced = ledgerEntries.groupBy { it.currency }.all { (_, currencyEntries) ->
+            val debit = currencyEntries.sumOf { it.debit }
+            val credit = currencyEntries.sumOf { it.credit }
+            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+        }
+        require(balanced) { "قيود الفاتورة غير متوازنة" }
+
         val invoiceId = insertInvoiceRow(invoice)
         insertInvoiceLines(lines.map {
             it.copy(
@@ -298,6 +423,54 @@ interface AccountingDao {
     @Upsert
     suspend fun upsertAccount(account: AccountEntity)
 
+    @Query(
+        "UPDATE ledger_entries SET " +
+            "accountName = CASE WHEN accountName = :oldName THEN :newName ELSE accountName END, " +
+            "counterpartyName = CASE WHEN counterpartyName = :oldName THEN :newName ELSE counterpartyName END, " +
+            "updatedAt = :updatedAt, deviceId = :deviceId, operationId = :operationId " +
+            "WHERE accountName = :oldName OR counterpartyName = :oldName"
+    )
+    suspend fun renameLedgerAccountReferences(
+        oldName: String,
+        newName: String,
+        updatedAt: Long,
+        deviceId: String,
+        operationId: String
+    )
+
+    @Query(
+        "UPDATE journal_lines SET accountName = :newName, updatedAt = :updatedAt, " +
+            "deviceId = :deviceId, operationId = :operationId WHERE accountName = :oldName"
+    )
+    suspend fun renameJournalAccountReferences(
+        oldName: String,
+        newName: String,
+        updatedAt: Long,
+        deviceId: String,
+        operationId: String
+    )
+
+    @Transaction
+    suspend fun updateAccountAndReferences(oldName: String, account: AccountEntity) {
+        upsertAccount(account)
+        if (oldName != account.name) {
+            renameLedgerAccountReferences(
+                oldName,
+                account.name,
+                account.updatedAt,
+                account.deviceId,
+                account.operationId
+            )
+            renameJournalAccountReferences(
+                oldName,
+                account.name,
+                account.updatedAt,
+                account.deviceId,
+                account.operationId
+            )
+        }
+    }
+
     @Query("SELECT * FROM cash_boxes WHERE deleted = 0 ORDER BY name")
     fun observeCashBoxes(): Flow<List<CashBoxEntity>>
 
@@ -321,7 +494,48 @@ interface AccountingDao {
 
     @Transaction
     suspend fun insertJournal(header: JournalHeaderEntity, lines: List<JournalLineEntity>) {
+        require(lines.size >= 2) { "يجب أن يحتوي القيد على سطرين على الأقل" }
+        require(lines.all {
+            it.accountName.isNotBlank() &&
+                it.side in setOf("مدين", "دائن") &&
+                it.amount > 0.0 &&
+                it.amount.isFinite() &&
+                it.currency.isNotBlank()
+        }) {
+            "تحقق من الحساب والجهة والمبلغ والعملة في كل سطر"
+        }
+        val balanced = lines.groupBy { it.currency }.all { (_, currencyLines) ->
+            val debit = currencyLines.filter { it.side == "مدين" }.sumOf { it.amount }
+            val credit = currencyLines.filter { it.side == "دائن" }.sumOf { it.amount }
+            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+        }
+        require(balanced) { "يجب توازن مجموع المدين والدائن لكل عملة" }
+
         val headerId = insertJournalHeader(header)
-        insertJournalLines(lines.map { it.copy(journalId = headerId, operationId = header.operationId) })
+        val journalLines = lines.map {
+            it.copy(
+                journalId = headerId,
+                updatedAt = header.updatedAt,
+                deviceId = header.deviceId,
+                operationId = header.operationId
+            )
+        }
+        insertJournalLines(journalLines)
+        insertLedgerEntries(journalLines.map { line ->
+            LedgerEntryEntity(
+                kind = "قيد يومي",
+                accountName = line.accountName,
+                amount = line.amount,
+                currency = line.currency,
+                description = header.description,
+                debit = if (line.side == "مدين") line.amount else 0.0,
+                credit = if (line.side == "دائن") line.amount else 0.0,
+                dateMillis = header.dateMillis,
+                deleted = line.deleted,
+                updatedAt = line.updatedAt,
+                deviceId = line.deviceId,
+                operationId = header.operationId
+            )
+        })
     }
 }

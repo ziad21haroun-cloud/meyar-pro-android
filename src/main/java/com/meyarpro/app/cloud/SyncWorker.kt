@@ -103,7 +103,10 @@ class SupabaseSyncWorker(
                             SupabaseApi.request(
                                 path = "/functions/v1/activation",
                                 method = "POST",
-                                body = JSONObject().put("device_id", deviceId).toString(),
+                                body = JSONObject()
+                                    .put("device_id", deviceId)
+                                    .put("operation_id", batch.first().getString("operation_id"))
+                                    .toString(),
                                 bearer = session.accessToken
                             )
                         )

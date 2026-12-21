@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InvoiceEntity::class,
         InvoiceLineEntity::class
     ],
-    version = 6,
+    version = 9,
     exportSchema = false
 )
 abstract class MeyarDatabase : RoomDatabase() {
@@ -93,6 +93,176 @@ abstract class MeyarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE `items_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `currency` TEXT NOT NULL DEFAULT 'YER', `barcode` TEXT NOT NULL, `purchasePrice` REAL NOT NULL, `retailPrice` REAL NOT NULL, `wholesalePrice` REAL NOT NULL, `baseUnit` TEXT NOT NULL, `expiryMillis` INTEGER, `imagePath` TEXT NOT NULL, `minStock` REAL NOT NULL, `updatedAt` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `syncId` TEXT NOT NULL DEFAULT '', `deviceId` TEXT NOT NULL DEFAULT '', `operationId` TEXT NOT NULL DEFAULT '')"
+                )
+                db.execSQL(
+                    "INSERT INTO `items_new` (`id`, `name`, `currency`, `barcode`, `purchasePrice`, `retailPrice`, `wholesalePrice`, `baseUnit`, `expiryMillis`, `imagePath`, `minStock`, `updatedAt`, `deleted`, `syncId`, `deviceId`, `operationId`) SELECT `id`, `name`, `currency`, `barcode`, `purchasePrice`, `retailPrice`, `wholesalePrice`, `baseUnit`, `expiryMillis`, `imagePath`, `minStock`, `updatedAt`, `deleted`, `syncId`, `deviceId`, `operationId` FROM `items`"
+                )
+                db.execSQL("DROP TABLE `items`")
+                db.execSQL("ALTER TABLE `items_new` RENAME TO `items`")
+
+                db.execSQL(
+                    "CREATE TABLE `invoices_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `type` TEXT NOT NULL, `currency` TEXT NOT NULL DEFAULT 'YER', `partyName` TEXT NOT NULL, `warehouseId` INTEGER NOT NULL, `subtotal` REAL NOT NULL, `discountAmount` REAL NOT NULL, `taxAmount` REAL NOT NULL, `total` REAL NOT NULL, `paidAmount` REAL NOT NULL, `status` TEXT NOT NULL, `dateMillis` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `deletedAt` INTEGER, `updatedAt` INTEGER NOT NULL DEFAULT 0, `syncId` TEXT NOT NULL DEFAULT '', `deviceId` TEXT NOT NULL DEFAULT '', `operationId` TEXT NOT NULL DEFAULT '')"
+                )
+                db.execSQL(
+                    "INSERT INTO `invoices_new` (`id`, `type`, `currency`, `partyName`, `warehouseId`, `subtotal`, `discountAmount`, `taxAmount`, `total`, `paidAmount`, `status`, `dateMillis`, `deleted`, `deletedAt`, `updatedAt`, `syncId`, `deviceId`, `operationId`) SELECT `id`, `type`, `currency`, `partyName`, `warehouseId`, `subtotal`, `discountAmount`, `taxAmount`, `total`, `paidAmount`, `status`, `dateMillis`, `deleted`, `deletedAt`, `updatedAt`, `syncId`, `deviceId`, `operationId` FROM `invoices`"
+                )
+                db.execSQL("DROP TABLE `invoices`")
+                db.execSQL("ALTER TABLE `invoices_new` RENAME TO `invoices`")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'قيد يومي', line.`accountName`, '', '', line.`amount`,
+                        line.`currency`, 1.0, header.`description`,
+                        CASE WHEN line.`side` = 'مدين' THEN line.`amount` ELSE 0.0 END,
+                        CASE WHEN line.`side` = 'دائن' THEN line.`amount` ELSE 0.0 END,
+                        header.`dateMillis`, line.`deleted`, CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        line.`deviceId`, line.`operationId`
+                    FROM `journal_lines` AS line
+                    INNER JOIN `journal_headers` AS header ON header.`id` = line.`journalId`
+                    WHERE line.`deleted` = 0
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'إيرادات مبيعات', 'إيرادات المبيعات', i.`syncId`, '', i.`subtotal` - i.`discountAmount`,
+                        i.`currency`, 1.0, 'إيراد فاتورة ' || i.`syncId`, 0.0,
+                        i.`subtotal` - i.`discountAmount`, i.`dateMillis`, i.`deleted`,
+                        CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        i.`deviceId`, i.`operationId`
+                    FROM `invoices` AS i
+                    WHERE i.`type` = 'مبيعات' AND i.`subtotal` > i.`discountAmount`
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'ضريبة مبيعات مستحقة', 'ضريبة مبيعات مستحقة', i.`syncId`, '', i.`taxAmount`,
+                        i.`currency`, 1.0, 'ضريبة فاتورة ' || i.`syncId`, 0.0,
+                        i.`taxAmount`, i.`dateMillis`, i.`deleted`,
+                        CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        i.`deviceId`, i.`operationId`
+                    FROM `invoices` AS i
+                    WHERE i.`type` = 'مبيعات' AND i.`taxAmount` > 0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'مخزون مشتريات', 'المخزون', i.`syncId`, '', i.`subtotal` - i.`discountAmount`,
+                        i.`currency`, 1.0, 'مخزون فاتورة ' || i.`syncId`,
+                        i.`subtotal` - i.`discountAmount`, 0.0, i.`dateMillis`, i.`deleted`,
+                        CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        i.`deviceId`, i.`operationId`
+                    FROM `invoices` AS i
+                    WHERE i.`type` = 'مشتريات' AND i.`subtotal` > i.`discountAmount`
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'ضريبة مشتريات قابلة للاسترداد', 'ضريبة مشتريات قابلة للاسترداد', i.`syncId`, '', i.`taxAmount`,
+                        i.`currency`, 1.0, 'ضريبة فاتورة ' || i.`syncId`,
+                        i.`taxAmount`, 0.0, i.`dateMillis`, i.`deleted`,
+                        CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        i.`deviceId`, i.`operationId`
+                    FROM `invoices` AS i
+                    WHERE i.`type` = 'مشتريات' AND i.`taxAmount` > 0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'تكلفة بضاعة مباعة', 'تكلفة البضاعة المباعة', i.`syncId`, '', costs.`amount`,
+                        i.`currency`, 1.0, 'تكلفة فاتورة ' || i.`syncId`, costs.`amount`,
+                        0.0, i.`dateMillis`, i.`deleted`,
+                        CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        i.`deviceId`, i.`operationId`
+                    FROM `invoices` AS i
+                    INNER JOIN (
+                        SELECT `invoiceId`, SUM(`quantity` * `costPrice`) AS `amount`
+                        FROM `invoice_lines`
+                        GROUP BY `invoiceId`
+                    ) AS costs ON costs.`invoiceId` = i.`id`
+                    WHERE i.`type` = 'مبيعات' AND costs.`amount` > 0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `ledger_entries` (
+                        `kind`, `accountName`, `counterpartyName`, `cashBoxName`, `amount`,
+                        `currency`, `exchangeRate`, `description`, `debit`, `credit`,
+                        `dateMillis`, `deleted`, `updatedAt`, `syncId`, `deviceId`, `operationId`
+                    )
+                    SELECT
+                        'إخراج مخزون', 'المخزون', i.`syncId`, '', costs.`amount`,
+                        i.`currency`, 1.0, 'تكلفة مخزون فاتورة ' || i.`syncId`, 0.0,
+                        costs.`amount`, i.`dateMillis`, i.`deleted`,
+                        CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+                        lower(substr(hex(randomblob(16)),1,8) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,4) || '-' || substr(hex(randomblob(16)),1,12)),
+                        i.`deviceId`, i.`operationId`
+                    FROM `invoices` AS i
+                    INNER JOIN (
+                        SELECT `invoiceId`, SUM(`quantity` * `costPrice`) AS `amount`
+                        FROM `invoice_lines`
+                        GROUP BY `invoiceId`
+                    ) AS costs ON costs.`invoiceId` = i.`id`
+                    WHERE i.`type` = 'مبيعات' AND costs.`amount` > 0
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): MeyarDatabase = Room.databaseBuilder(
             context.applicationContext,
             MeyarDatabase::class.java,
@@ -102,7 +272,10 @@ abstract class MeyarDatabase : RoomDatabase() {
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
-            MIGRATION_5_6
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+            MIGRATION_8_9
         ).build()
     }
 }

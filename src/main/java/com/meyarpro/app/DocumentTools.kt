@@ -64,15 +64,39 @@ internal fun printHtmlDocument(context: Context, title: String, html: String) {
     val settings = context.getSharedPreferences("meyar_settings", Context.MODE_PRIVATE)
     val template = document.getString("template", "كلاسيكي") ?: "كلاسيكي"
     val headerVisible = settings.getBoolean("print_header", true)
+    val shopNameArabic = personal.getString("shop_name_ar", null)?.trim().orEmpty().ifBlank { "اسم المحل" }
+    val shopNameEnglish = personal.getString("shop_name_en", null)?.trim().orEmpty().ifBlank { "Shop Name" }
+    val address = personal.getString("shop_address", null)?.trim().orEmpty()
+    val country = personal.getString("country", "اليمن")?.trim().orEmpty()
+    val phone = personal.getString("phone", null)?.trim().orEmpty()
+    val headerFont = when (personal.getString("header_font", "Sans")) {
+        "Serif" -> "serif"
+        "Monospace" -> "monospace"
+        else -> "sans-serif"
+    }
+    val contactLines = listOf(address, country, phone).filter(String::isNotBlank)
     val header = if (headerVisible) {
-        "<div class=\"meyar-print-header\"><strong>معيار برو</strong><br>${escapeHtml(personal.getString("country", "اليمن") ?: "اليمن")} • ${escapeHtml(personal.getString("phone", "") ?: "")}</div>"
+        """
+        <header class="meyar-print-header" style="font-family:$headerFont">
+            <div class="meyar-print-name meyar-print-ar" dir="rtl">${escapeHtml(shopNameArabic)}</div>
+            <div class="meyar-print-name meyar-print-en" dir="ltr">${escapeHtml(shopNameEnglish)}</div>
+            <div class="meyar-print-contact" dir="auto">${contactLines.joinToString(" • ") { escapeHtml(it) }}</div>
+        </header>
+        """.trimIndent()
     } else ""
     val templateCss = when (template) {
-        "مخطط" -> "body{border:2px solid #176b57;padding:28px}h1{border-left:8px solid #176b57;padding-left:12px}"
-        "حديث" -> "body{background:#eff8f5}h1{background:#176b57;color:white;padding:14px;border-radius:8px}"
+        "مخطط" -> "body{border:2px solid #176b57;padding:28px}.meyar-print-header{border-bottom:2px solid #176b57}h1{border-left:8px solid #176b57;padding-left:12px}"
+        "حديث" -> "body{background:#eff8f5}.meyar-print-header{background:#176b57;color:white;padding:14px;border-radius:8px}h1{background:#176b57;color:white;padding:14px;border-radius:8px}"
         else -> "h1{border-bottom:2px solid #176b57}"
     }
-    val styledHtml = html.replace("</head>", "<style>$templateCss</style></head>").replace("<body>", "<body>$header")
+    val headerCss = """
+        .meyar-print-header{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;align-items:center;margin-bottom:18px;padding:8px 0 12px;border-bottom:1px solid #b8c8c2}
+        .meyar-print-name{font-size:20px;font-weight:700}
+        .meyar-print-ar{grid-column:2;text-align:right}
+        .meyar-print-en{grid-column:1;text-align:left}
+        .meyar-print-contact{grid-column:1/-1;text-align:center;font-size:12px;color:#52635d}
+    """.trimIndent()
+    val styledHtml = html.replace("</head>", "<style>$headerCss$templateCss</style></head>").replace("<body>", "<body>$header")
     val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
     val webView = WebView(context)
     webView.settings.javaScriptEnabled = false

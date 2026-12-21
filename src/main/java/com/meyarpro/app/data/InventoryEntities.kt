@@ -9,7 +9,7 @@ import java.util.UUID
 data class ItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    @ColumnInfo(defaultValue = "'JOD'") val currency: String = "YER",
+    @ColumnInfo(defaultValue = "'YER'") val currency: String = "YER",
     val barcode: String = "",
     val purchasePrice: Double = 0.0,
     val retailPrice: Double = 0.0,
@@ -57,7 +57,7 @@ data class StockMovementEntity(
 data class InvoiceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val type: String,
-    @ColumnInfo(defaultValue = "'JOD'") val currency: String = "YER",
+    @ColumnInfo(defaultValue = "'YER'") val currency: String = "YER",
     val partyName: String = "",
     val warehouseId: Long = 0,
     val subtotal: Double,

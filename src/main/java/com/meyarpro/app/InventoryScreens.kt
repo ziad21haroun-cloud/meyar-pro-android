@@ -833,7 +833,11 @@ private fun NewInvoiceDialog(
                             itemId = line.itemId,
                             warehouseId = warehouseId,
                             quantity = if (movementKind == "شراء") line.quantity else -line.quantity,
-                            unitCost = if (movementKind == "شراء") line.unitPrice else line.costPrice,
+                            unitCost = if (movementKind == "شراء") {
+                                (line.quantity * line.unitPrice - line.discountAmount) / line.quantity
+                            } else {
+                                line.costPrice
+                            },
                             kind = movementKind,
                             dateMillis = dateMillis,
                             deviceId = invoice.deviceId,
@@ -891,6 +895,105 @@ private fun NewInvoiceDialog(
                                     operationId = invoice.operationId
                                 )
                             )
+                        }
+                        val netSubtotal = subtotal - discountValue
+                        val inventoryCost = discountedLines.sumOf { it.quantity * it.costPrice }
+                        if (type == "مبيعات") {
+                            if (netSubtotal > 0.0) {
+                                add(
+                                    LedgerEntryEntity(
+                                        kind = "إيرادات مبيعات",
+                                        accountName = "إيرادات المبيعات",
+                                        counterpartyName = invoice.syncId,
+                                        amount = netSubtotal,
+                                        currency = currency,
+                                        description = "إيراد فاتورة ${invoice.syncId}",
+                                        credit = netSubtotal,
+                                        dateMillis = dateMillis,
+                                        deviceId = invoice.deviceId,
+                                        operationId = invoice.operationId
+                                    )
+                                )
+                            }
+                            if (tax > 0.0) {
+                                add(
+                                    LedgerEntryEntity(
+                                        kind = "ضريبة مبيعات مستحقة",
+                                        accountName = "ضريبة مبيعات مستحقة",
+                                        counterpartyName = invoice.syncId,
+                                        amount = tax,
+                                        currency = currency,
+                                        description = "ضريبة فاتورة ${invoice.syncId}",
+                                        credit = tax,
+                                        dateMillis = dateMillis,
+                                        deviceId = invoice.deviceId,
+                                        operationId = invoice.operationId
+                                    )
+                                )
+                            }
+                            if (inventoryCost > 0.0) {
+                                add(
+                                    LedgerEntryEntity(
+                                        kind = "تكلفة بضاعة مباعة",
+                                        accountName = "تكلفة البضاعة المباعة",
+                                        counterpartyName = invoice.syncId,
+                                        amount = inventoryCost,
+                                        currency = currency,
+                                        description = "تكلفة فاتورة ${invoice.syncId}",
+                                        debit = inventoryCost,
+                                        dateMillis = dateMillis,
+                                        deviceId = invoice.deviceId,
+                                        operationId = invoice.operationId
+                                    )
+                                )
+                                add(
+                                    LedgerEntryEntity(
+                                        kind = "إخراج مخزون",
+                                        accountName = "المخزون",
+                                        counterpartyName = invoice.syncId,
+                                        amount = inventoryCost,
+                                        currency = currency,
+                                        description = "تكلفة مخزون فاتورة ${invoice.syncId}",
+                                        credit = inventoryCost,
+                                        dateMillis = dateMillis,
+                                        deviceId = invoice.deviceId,
+                                        operationId = invoice.operationId
+                                    )
+                                )
+                            }
+                        } else {
+                            if (netSubtotal > 0.0) {
+                                add(
+                                    LedgerEntryEntity(
+                                        kind = "مخزون مشتريات",
+                                        accountName = "المخزون",
+                                        counterpartyName = invoice.syncId,
+                                        amount = netSubtotal,
+                                        currency = currency,
+                                        description = "مخزون فاتورة ${invoice.syncId}",
+                                        debit = netSubtotal,
+                                        dateMillis = dateMillis,
+                                        deviceId = invoice.deviceId,
+                                        operationId = invoice.operationId
+                                    )
+                                )
+                            }
+                            if (tax > 0.0) {
+                                add(
+                                    LedgerEntryEntity(
+                                        kind = "ضريبة مشتريات قابلة للاسترداد",
+                                        accountName = "ضريبة مشتريات قابلة للاسترداد",
+                                        counterpartyName = invoice.syncId,
+                                        amount = tax,
+                                        currency = currency,
+                                        description = "ضريبة فاتورة ${invoice.syncId}",
+                                        debit = tax,
+                                        dateMillis = dateMillis,
+                                        deviceId = invoice.deviceId,
+                                        operationId = invoice.operationId
+                                    )
+                                )
+                            }
                         }
                     }
                     onSave(InvoiceDraft(invoice, discountedLines, movements, ledgerEntries))
@@ -1064,21 +1167,71 @@ private fun CashierView(db: MeyarDatabase) {
                         operationId = invoice.operationId
                     )
                 }
-                val ledgerRows = listOf(
-                    LedgerEntryEntity(
-                        kind = "قبض فاتورة",
-                        cashBoxName = selectedCashBox!!.name,
-                        counterpartyName = invoice.syncId,
-                        amount = total,
-                        currency = currency,
-                        description = "بيع كاشير ${invoice.syncId}",
-                        debit = total,
-                        dateMillis = now,
-                        updatedAt = now,
-                        deviceId = deviceId,
-                        operationId = invoice.operationId
+                val inventoryCost = lines.sumOf { it.quantity * it.costPrice }
+                val ledgerRows = buildList {
+                    add(
+                        LedgerEntryEntity(
+                            kind = "قبض فاتورة",
+                            cashBoxName = selectedCashBox!!.name,
+                            counterpartyName = invoice.syncId,
+                            amount = total,
+                            currency = currency,
+                            description = "بيع كاشير ${invoice.syncId}",
+                            debit = total,
+                            dateMillis = now,
+                            updatedAt = now,
+                            deviceId = deviceId,
+                            operationId = invoice.operationId
+                        )
                     )
-                )
+                    add(
+                        LedgerEntryEntity(
+                            kind = "إيرادات مبيعات",
+                            accountName = "إيرادات المبيعات",
+                            counterpartyName = invoice.syncId,
+                            amount = total,
+                            currency = currency,
+                            description = "إيراد بيع كاشير ${invoice.syncId}",
+                            credit = total,
+                            dateMillis = now,
+                            updatedAt = now,
+                            deviceId = deviceId,
+                            operationId = invoice.operationId
+                        )
+                    )
+                    if (inventoryCost > 0.0) {
+                        add(
+                            LedgerEntryEntity(
+                                kind = "تكلفة بضاعة مباعة",
+                                accountName = "تكلفة البضاعة المباعة",
+                                counterpartyName = invoice.syncId,
+                                amount = inventoryCost,
+                                currency = currency,
+                                description = "تكلفة بيع كاشير ${invoice.syncId}",
+                                debit = inventoryCost,
+                                dateMillis = now,
+                                updatedAt = now,
+                                deviceId = deviceId,
+                                operationId = invoice.operationId
+                            )
+                        )
+                        add(
+                            LedgerEntryEntity(
+                                kind = "إخراج مخزون",
+                                accountName = "المخزون",
+                                counterpartyName = invoice.syncId,
+                                amount = inventoryCost,
+                                currency = currency,
+                                description = "تكلفة مخزون بيع كاشير ${invoice.syncId}",
+                                credit = inventoryCost,
+                                dateMillis = now,
+                                updatedAt = now,
+                                deviceId = deviceId,
+                                operationId = invoice.operationId
+                            )
+                        )
+                    }
+                }
                 scope.launch {
                     try {
                         dao.insertInvoiceWithDetails(invoice, lines, stockRows, ledgerRows)

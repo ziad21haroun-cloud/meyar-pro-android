@@ -206,7 +206,7 @@ internal fun ActivationScreen(
                             .onFailure { message = "تعذر فتح واتساب: ${it.message.orEmpty()}" }
                     }
                 }
-            ) { Text("واتساب المطور", color = Color.White) }
+            ) { Text("طلب اشتراك أو تفعيل عبر واتساب", color = Color.White) }
 
             if (session.value == null && SupabaseApi.configured) {
                 TextButton(onClick = onLogin) { Text("تسجيل الدخول إلى الحساب السحابي", color = ActivationGreen) }
