@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -37,8 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
-import androidx.compose.material3.Dialog
-import androidx.compose.material3.DialogProperties
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DrawerValue
@@ -88,6 +88,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -917,39 +919,40 @@ private fun VoucherDialog(
                     search = name
                 }
 
-                if (showCalculator) {
-                    AlertDialog(
-                        onDismissRequest = { showCalculator = false },
-                        shape = RoundedCornerShape(20.dp),
-                        title = { Text("آلة حاسبة", color = MaterialTheme.colorScheme.primary) },
-                        text = {
-                            AccountInput(
-                                calculatorExpression,
-                                { calculatorExpression = normalizeNumericInput(it) },
-                                "عملية حسابية",
-                                keyboardType = KeyboardType.Decimal
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                shape = RoundedCornerShape(12.dp),
-                                onClick = {
-                                    val result = evaluateSimpleExpression(calculatorExpression)
-                                    if (result == null) {
-                                        error = "أدخل عملية بسيطة مثل 125+20"
-                                    } else {
-                                        amount = result
-                                        showCalculator = false
-                                        error = null
-                                    }
-                                }
-                            ) { Text("استخدام الناتج") }
-                        },
-                        dismissButton = { TextButton(onClick = { showCalculator = false }) { Text("إلغاء") } }
-                    )
-                }
             }
         }
+    }
+
+    if (showCalculator) {
+        AlertDialog(
+            onDismissRequest = { showCalculator = false },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("آلة حاسبة", color = MaterialTheme.colorScheme.primary) },
+            text = {
+                AccountInput(
+                    calculatorExpression,
+                    { calculatorExpression = normalizeNumericInput(it) },
+                    "عملية حسابية",
+                    keyboardType = KeyboardType.Decimal
+                )
+            },
+            confirmButton = {
+                Button(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        val result = evaluateSimpleExpression(calculatorExpression)
+                        if (result == null) {
+                            error = "أدخل عملية بسيطة مثل 125+20"
+                        } else {
+                            amount = result
+                            showCalculator = false
+                            error = null
+                        }
+                    }
+                ) { Text("استخدام الناتج") }
+            },
+            dismissButton = { TextButton(onClick = { showCalculator = false }) { Text("إلغاء") } }
+        )
     }
 
     if (showCashBoxDialog) {
