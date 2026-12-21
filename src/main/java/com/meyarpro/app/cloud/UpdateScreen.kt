@@ -84,7 +84,7 @@ internal fun UpdateScreen(onBack: () -> Unit) {
                                 }
                             }
                         } catch (error: Exception) {
-                            message = error.message ?: "تعذر التحقق من التحديث"
+                            message = SupabaseApi.userFacingError(error, "تعذر التحقق من التحديث")
                         } finally {
                             loading = false
                         }

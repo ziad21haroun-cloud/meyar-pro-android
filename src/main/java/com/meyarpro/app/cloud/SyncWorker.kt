@@ -152,15 +152,24 @@ class SupabaseSyncWorker(
             }.apply()
             Result.success()
         } catch (error: java.io.IOException) {
-            statusPreferences.edit().putString("last_sync_status", "لا يوجد اتصال؛ ستتم إعادة المحاولة").apply()
+            statusPreferences.edit().putString(
+                "last_sync_status",
+                SupabaseApi.userFacingError(error, "لا يوجد اتصال بالإنترنت؛ ستتم إعادة المحاولة")
+            ).apply()
             Result.retry()
         } catch (error: IllegalStateException) {
-            statusPreferences.edit().putString("last_sync_status", error.message ?: "تعذر التحقق").apply()
+            statusPreferences.edit().putString(
+                "last_sync_status",
+                SupabaseApi.userFacingError(error, error.message ?: "تعذر التحقق")
+            ).apply()
             if (error.message?.contains("سجّل الدخول") == true ||
                 error.message?.contains("حساب سحابي مختلف") == true
             ) Result.failure() else Result.retry()
         } catch (error: Exception) {
-            statusPreferences.edit().putString("last_sync_status", error.message ?: "تعذر إكمال المزامنة").apply()
+            statusPreferences.edit().putString(
+                "last_sync_status",
+                SupabaseApi.userFacingError(error, "تعذر إكمال المزامنة؛ ستتم إعادة المحاولة")
+            ).apply()
             Result.retry()
         } finally {
             db?.close()

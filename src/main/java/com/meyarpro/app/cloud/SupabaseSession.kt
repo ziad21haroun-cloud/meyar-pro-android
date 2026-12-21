@@ -7,8 +7,12 @@ import android.provider.Settings
 import android.util.Base64
 import com.meyarpro.app.BuildConfig
 import java.net.HttpURLConnection
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 import java.security.KeyStore
+import javax.net.ssl.SSLException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -109,12 +113,30 @@ class SupabaseSessionStore(context: Context) {
 }
 
 object SupabaseApi {
+    val configuredHost: String?
+        get() = runCatching { URL(BuildConfig.SUPABASE_URL).host.takeIf(String::isNotBlank) }.getOrNull()
+
     val configured: Boolean
-        get() = BuildConfig.SUPABASE_URL.startsWith("https://") &&
+        get() = configuredHost != null &&
+            BuildConfig.SUPABASE_URL.startsWith("https://") &&
             BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
 
     val licenseConfigured: Boolean
         get() = configured && BuildConfig.LICENSE_PUBLIC_JWK.isNotBlank()
+
+    fun userFacingError(error: Throwable, fallback: String): String {
+        generateSequence(error) { it.cause }.forEach { cause ->
+            when (cause) {
+                is UnknownHostException -> return "تعذر العثور على خادم Supabase. تحقق من رابط المشروع واتصال الإنترنت أو DNS."
+                is SocketTimeoutException -> return "انتهت مهلة الاتصال بخادم Supabase. تحقق من الإنترنت وحاول مرة أخرى."
+                is ConnectException -> return "تعذر الاتصال بخادم Supabase. تحقق من الشبكة وحالة الخدمة."
+                is SSLException -> return "تعذر إنشاء اتصال آمن بخادم Supabase. تحقق من إعدادات الشبكة والوقت والتاريخ."
+                is java.io.IOException -> return "تعذر تبادل البيانات مع Supabase. تحقق من اتصال الإنترنت وحاول مجدداً."
+            }
+        }
+        val message = error.message.orEmpty()
+        return if (message.startsWith("فشل الاتصال بالخادم")) message else fallback
+    }
 
     fun signIn(email: String, password: String): UserSession {
         val response = request(
@@ -167,34 +189,46 @@ object SupabaseApi {
         check(configured) {
             "أضف SUPABASE_URL وSUPABASE_ANON_KEY إلى local.properties ثم أعد مزامنة Gradle"
         }
-        val base = BuildConfig.SUPABASE_URL.trimEnd('/')
-        val connection = (URL("$base$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 20_000
-            readTimeout = 30_000
-            setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            setRequestProperty("Authorization", "Bearer $bearer")
-            setRequestProperty("Accept", "application/json")
-            if (prefer != null) setRequestProperty("Prefer", prefer)
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-            }
-        }
         try {
-            if (body != null) {
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val base = BuildConfig.SUPABASE_URL.trimEnd('/')
+            val connection = (URL("$base$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                setRequestProperty("Authorization", "Bearer $bearer")
+                setRequestProperty("Accept", "application/json")
+                if (prefer != null) setRequestProperty("Prefer", prefer)
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                }
             }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) {
-                val detail = runCatching { JSONObject(response).optString("message") }.getOrNull()
-                throw IllegalStateException(detail?.takeIf(String::isNotBlank) ?: "فشل الاتصال بالخادم ($status)")
+            try {
+                if (body != null) {
+                    connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) {
+                    val detail = runCatching { JSONObject(response).optString("message") }.getOrNull()
+                    throw IllegalStateException(detail?.takeIf(String::isNotBlank) ?: "فشل الاتصال بالخادم ($status)")
+                }
+                return response
+            } finally {
+                connection.disconnect()
             }
-            return response
-        } finally {
-            connection.disconnect()
+        } catch (error: UnknownHostException) {
+            throw IllegalStateException(userFacingError(error, "تعذر الاتصال بخادم Supabase"), error)
+        } catch (error: SocketTimeoutException) {
+            throw IllegalStateException(userFacingError(error, "تعذر الاتصال بخادم Supabase"), error)
+        } catch (error: ConnectException) {
+            throw IllegalStateException(userFacingError(error, "تعذر الاتصال بخادم Supabase"), error)
+        } catch (error: SSLException) {
+            throw IllegalStateException(userFacingError(error, "تعذر الاتصال بخادم Supabase"), error)
+        } catch (error: java.io.IOException) {
+            throw IllegalStateException(userFacingError(error, "تعذر الاتصال بخادم Supabase"), error)
         }
     }
 

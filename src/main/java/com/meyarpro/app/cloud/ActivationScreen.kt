@@ -180,7 +180,7 @@ internal fun ActivationScreen(
                                     else -> "تجاوز الحد، يرجى تفعيل التطبيق"
                                 }
                             } catch (error: Exception) {
-                                message = error.message ?: "تعذر التحقق من التفعيل"
+                                message = SupabaseApi.userFacingError(error, "تعذر التحقق من التفعيل")
                             } finally {
                                 busy = false
                             }

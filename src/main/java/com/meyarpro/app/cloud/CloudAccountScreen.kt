@@ -80,6 +80,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                 Text("SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY")
                 Text("LICENSE_PUBLIC_JWK={...}")
             } else if (session.value == null) {
+                Text("خادم المشروع: ${SupabaseApi.configuredHost}")
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it },
@@ -126,7 +127,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                     message = "تم تسجيل الدخول إلى Supabase. أضف LICENSE_PUBLIC_JWK لبدء مزامنة البيانات."
                                 }
                             } catch (error: Exception) {
-                                message = error.message ?: "تعذر تسجيل الدخول"
+                                message = SupabaseApi.userFacingError(error, "تعذر تسجيل الدخول")
                             } finally {
                                 busy = false
                             }
@@ -161,7 +162,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                     }
                                 }
                             } catch (error: Exception) {
-                                message = error.message ?: "تعذر إنشاء الحساب"
+                                message = SupabaseApi.userFacingError(error, "تعذر إنشاء الحساب")
                             } finally {
                                 busy = false
                             }
@@ -218,7 +219,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                 LicenseVerifier.verifyAndCache(context, activation)
                                 message = "حالة التفعيل: ${activation.optString("status")}\nاستخدم التطبيق دون إنترنت لمدة تصل إلى 7 أيام بعد التحقق."
                             } catch (error: Exception) {
-                                message = error.message ?: "تعذر التحقق من التفعيل"
+                                message = SupabaseApi.userFacingError(error, "تعذر التحقق من التفعيل")
                             } finally {
                                 busy = false
                             }
