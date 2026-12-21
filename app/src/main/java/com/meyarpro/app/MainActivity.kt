@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Locale.setDefault(Locale.forLanguageTag("ar-YE-u-nu-latn"))
         val db = MeyarDatabase.create(this)
-        if (SupabaseApi.configured && SupabaseSessionStore(this).load() != null) {
+        if (SupabaseApi.configured) {
             SyncScheduler.schedule(this)
         }
         val backupSettings = getSharedPreferences("meyar_backup", MODE_PRIVATE)
@@ -304,7 +304,6 @@ private fun MeyarApp(db: MeyarDatabase) {
     var hasEntered by remember {
         mutableStateOf(context.getSharedPreferences("meyar_app", android.content.Context.MODE_PRIVATE).getBoolean("entered", false))
     }
-    var activationLogin by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -383,17 +382,8 @@ private fun MeyarApp(db: MeyarDatabase) {
             "الرئيسية" -> MeyarHome(onMenu = { scope.launch { drawerState.open() } }, onNavigate = { screen = it }, db = db)
             "لوحة المعلومات" -> ProfessionalDashboard(db, onBack = { screen = "الرئيسية" })
             "الفروع والموظفون" -> BranchesAndRolesScreen(db, onBack = { screen = "الإعدادات" })
-            "الحساب السحابي" -> CloudAccountScreen(onBack = {
-                screen = if (activationLogin) "تفعيل التطبيق" else "الرئيسية"
-                activationLogin = false
-            })
-            "تفعيل التطبيق" -> ActivationScreen(
-                onBack = { screen = "الرئيسية" },
-                onLogin = {
-                    activationLogin = true
-                    screen = "الحساب السحابي"
-                }
-            )
+            "الحساب السحابي" -> CloudAccountScreen(onBack = { screen = "الرئيسية" })
+            "تفعيل التطبيق" -> ActivationScreen(onBack = { screen = "الرئيسية" })
             "تحديث التطبيق" -> UpdateScreen(onBack = { screen = "الرئيسية" })
             "العملاء" -> AccountsScreen(db, onBack = { screen = "الرئيسية" })
             "إضافة عميل" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, openAddAccount = true)

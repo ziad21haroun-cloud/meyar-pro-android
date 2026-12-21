@@ -52,12 +52,10 @@ private val ActivationRed = Color(0xFFB54735)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ActivationScreen(
-    onBack: () -> Unit,
-    onLogin: () -> Unit
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val sessionStore = remember { SupabaseSessionStore(context) }
-    val session = remember { mutableStateOf(sessionStore.load()) }
     val deviceId = remember { runCatching { DeviceIdentity.get(context) }.getOrNull() }
     var license by remember { mutableStateOf(LicenseVerifier.snapshot(context)) }
     var busy by remember { mutableStateOf(false) }
@@ -156,8 +154,6 @@ internal fun ActivationScreen(
                         message = "خدمة التحقق غير متاحة حاليًا. يمكنك استخدام التطبيق محليًا."
                     } else if (!SupabaseApi.licenseConfigured) {
                         message = "خدمة التحقق غير متاحة حاليًا. حاول مرة أخرى لاحقًا."
-                    } else if (session.value == null) {
-                        onLogin()
                     } else {
                         busy = true
                         scope.launch {
@@ -189,7 +185,7 @@ internal fun ActivationScreen(
                 }
             ) {
                 if (busy) CircularProgressIndicator(color = Color.White)
-                else Text(if (session.value == null) "تسجيل الدخول للتحقق" else "تحقق الآن")
+                else Text("تحقق الآن")
             }
 
             Button(
@@ -213,9 +209,6 @@ internal fun ActivationScreen(
                 }
             ) { Text("طلب اشتراك أو تفعيل عبر واتساب", color = Color.White) }
 
-            if (session.value == null && SupabaseApi.configured) {
-                TextButton(onClick = onLogin) { Text("تسجيل الدخول إلى الحساب السحابي", color = ActivationGreen) }
-            }
             if (message.isNotBlank()) {
                 Text(message, modifier = Modifier.fillMaxWidth(), color = ActivationGreen, textAlign = TextAlign.Center)
             }

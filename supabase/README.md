@@ -7,6 +7,10 @@ counted once per synchronized `operation_id`.
 
 ## Database and function deployment
 
+Enable Anonymous Sign-ins in the Supabase project's Auth settings. The Android
+app creates and securely stores an anonymous session in the background; users
+do not need to create an account or sign in to start the trial.
+
 1. Apply `migrations/20261221000000_activation_licenses.sql` in the Supabase SQL
    editor, or apply it with the Supabase CLI.
 2. Deploy `functions/activation` with the Supabase CLI.
