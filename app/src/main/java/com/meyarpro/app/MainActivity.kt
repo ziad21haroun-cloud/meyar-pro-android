@@ -156,8 +156,8 @@ internal fun parseLocalizedInt(value: String): Int? =
         null
     }
 
-private fun preciseLedgerNet(entries: Iterable<LedgerEntryEntity>): Double =
-    Money.netExact(entries.map { it.debit }, entries.map { it.credit }).toDouble()
+private fun preciseLedgerNet(entries: Iterable<LedgerEntryEntity>): BigDecimal =
+    Money.netExact(entries.map { it.debit }, entries.map { it.credit })
 
 private fun preciseBalance(openingBalance: BigDecimal, entries: Iterable<LedgerEntryEntity>): BigDecimal =
     openingBalance.add(Money.netExact(entries.map { it.debit }, entries.map { it.credit }))
@@ -1035,7 +1035,7 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
     val context = LocalContext.current
     val baseCurrency = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
         .getString("base", "YER") ?: "YER"
-    fun balanceFor(type: String): Double {
+    fun balanceFor(type: String): BigDecimal {
         val matchingAccounts = accounts.filter { it.type == type }
         val accountIds = matchingAccounts.map { it.syncId }.toSet()
         val names = matchingAccounts.map { it.name }
@@ -1047,20 +1047,19 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
             }
         return Money.sumExact(matchingAccounts.map { it.openingBalance })
             .add(Money.netExact(matchingEntries.map { it.debit }, matchingEntries.map { it.credit }))
-            .toDouble()
     }
-    fun accountBalance(account: AccountEntity): Double {
+    fun accountBalance(account: AccountEntity): BigDecimal {
         val accountEntries = entries.filter {
                 (it.accountId == account.syncId || (it.accountId == null && it.accountName == account.name)) &&
                     (it.accountId != null || accounts.count { row -> row.name == account.name } == 1) &&
                     it.currency == baseCurrency
             }
-        return preciseBalance(account.openingBalance, accountEntries).toDouble()
+        return preciseBalance(account.openingBalance, accountEntries)
     }
 
     val debtAccounts = accounts.filter { it.type == "ديون" || it.type == "الديون" ||
-        (it.type == "عميل" && accountBalance(it) > 0.0) ||
-        (it.type == "مورد" && accountBalance(it) < 0.0)
+        (it.type == "عميل" && accountBalance(it) > BigDecimal.ZERO) ||
+        (it.type == "مورد" && accountBalance(it) < BigDecimal.ZERO)
     }
     val total = when (card.title) {
         "العملاء" -> balanceFor("عميل")
@@ -1068,15 +1067,15 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
         "الموظفون" -> balanceFor("موظف")
         "الديون" -> accounts.sumOf { account ->
             when (account.type) {
-                "عميل" -> accountBalance(account).coerceAtLeast(0.0)
-                "مورد" -> (-accountBalance(account)).coerceAtLeast(0.0)
-                "ديون", "الديون" -> accountBalance(account).coerceAtLeast(0.0)
-                else -> 0.0
+                "عميل" -> accountBalance(account).coerceAtLeast(BigDecimal.ZERO)
+                "مورد" -> accountBalance(account).negate().coerceAtLeast(BigDecimal.ZERO)
+                "ديون", "الديون" -> accountBalance(account).coerceAtLeast(BigDecimal.ZERO)
+                else -> BigDecimal.ZERO
             }
         }
         "الصرفيات" -> entries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }
-            .sumOf { it.amount }.toDouble()
-        else -> 0.0
+            .sumOf { it.amount }
+        else -> BigDecimal.ZERO
     }
     val count = when (card.title) {
         "العملاء" -> accounts.count { it.type == "عميل" }
@@ -2183,8 +2182,8 @@ private fun MovementScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("إجمالي العمليات: ${entries.size}", fontWeight = FontWeight.Bold)
-                        Text("إجمالي المدين: ${formatNumber(Money.sumExact(entries.map { it.debit }).toDouble())}")
-                        Text("إجمالي الدائن: ${formatNumber(Money.sumExact(entries.map { it.credit }).toDouble())}")
+                        Text("إجمالي المدين: ${formatNumber(Money.sumExact(entries.map { it.debit }))}")
+                        Text("إجمالي الدائن: ${formatNumber(Money.sumExact(entries.map { it.credit }))}")
                     }
                 }
             }
@@ -2727,8 +2726,8 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
     val salesGrowth = if (salesPreviousMonth > 0.0) {
         ((salesThisMonth - salesPreviousMonth) / salesPreviousMonth * 100.0)
     } else BigDecimal.ZERO
-    val debit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.debit }).toDouble()
-    val credit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.credit }).toDouble()
+    val debit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.debit })
+    val credit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.credit })
     val receivables = accounts.filter { it.deleted.not() && it.type.contains("عميل") }
         .sumOf { it.openingBalance }
     val lowStockCount = items.count { it.deleted.not() && it.minStock > 0.0 }
@@ -2787,7 +2786,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                         Text("ملخص المحاسبة", fontWeight = FontWeight.Bold, color = MeyarGreen)
                         Text("إجمالي المدين: ${formatNumber(debit)} $defaultCurrency")
                         Text("إجمالي الدائن: ${formatNumber(credit)} $defaultCurrency")
-                        val balanced = kotlin.math.abs(debit - credit) < 0.000001
+                        val balanced = debit.compareTo(credit) == 0
                         Text(
                             if (balanced) "الميزان متوازن" else "يوجد فرق ميزان يحتاج مراجعة",
                             color = if (balanced) MeyarGreen else DebitColor,
