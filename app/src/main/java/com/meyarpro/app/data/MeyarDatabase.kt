@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StaffRoleEntity::class,
         AuditLogEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class MeyarDatabase : RoomDatabase() {
@@ -286,6 +286,41 @@ abstract class MeyarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ledger_entries` ADD COLUMN `accountId` TEXT")
+                db.execSQL("ALTER TABLE `journal_lines` ADD COLUMN `accountId` TEXT")
+                db.execSQL(
+                    """
+                    UPDATE `ledger_entries`
+                       SET `accountId` = (
+                           SELECT MIN(`syncId`) FROM `accounts`
+                            WHERE `accounts`.`name` = `ledger_entries`.`accountName`
+                            HAVING COUNT(*) = 1
+                       )
+                     WHERE `accountName` <> ''
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `journal_lines`
+                       SET `accountId` = (
+                           SELECT MIN(`syncId`) FROM `accounts`
+                            WHERE `accounts`.`name` = `journal_lines`.`accountName`
+                            HAVING COUNT(*) = 1
+                       )
+                     WHERE `accountName` <> ''
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX `index_ledger_entries_accountId` ON `ledger_entries` (`accountId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX `index_journal_lines_accountId` ON `journal_lines` (`accountId`)"
+                )
+            }
+        }
+
         fun create(context: Context): MeyarDatabase = Room.databaseBuilder(
             context.applicationContext,
             MeyarDatabase::class.java,
@@ -299,7 +334,8 @@ abstract class MeyarDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_9_10
+            MIGRATION_9_10,
+            MIGRATION_10_11
         ).build()
     }
 }

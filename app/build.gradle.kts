@@ -36,14 +36,6 @@ android {
         buildConfigField("String", "LICENSE_PUBLIC_JWK", buildConfigValue("LICENSE_PUBLIC_JWK"))
     }
 
-    sourceSets {
-        getByName("main") {
-            manifest.srcFile("../src/main/AndroidManifest.xml")
-            java.srcDirs("../src/main/java")
-            res.srcDirs("../src/main/res")
-        }
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true

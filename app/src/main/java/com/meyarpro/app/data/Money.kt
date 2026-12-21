@@ -17,6 +17,14 @@ object Money {
             RoundingMode.HALF_UP
         )
 
+    fun exact(value: Double): BigDecimal = BigDecimal.valueOf(value)
+
+    fun sumExact(values: Iterable<Double>): BigDecimal =
+        values.fold(BigDecimal.ZERO) { total, value -> total.add(exact(value)) }
+
+    fun netExact(debits: Iterable<Double>, credits: Iterable<Double>): BigDecimal =
+        sumExact(debits).subtract(sumExact(credits))
+
     fun sum(values: Iterable<Double>, currency: String = "YER"): BigDecimal =
         values.fold(BigDecimal.ZERO) { total, value -> total.add(of(value, currency)) }
 
@@ -25,4 +33,8 @@ object Money {
 
     fun isBalanced(debits: Iterable<Double>, credits: Iterable<Double>, currency: String = "YER"): Boolean =
         balance(debits, credits, currency).compareTo(BigDecimal.ZERO) == 0
+
+    fun isExactlyBalanced(debits: Iterable<Double>, credits: Iterable<Double>): Boolean =
+        netExact(debits, credits).setScale(8, RoundingMode.HALF_UP)
+            .compareTo(BigDecimal.ZERO) == 0
 }

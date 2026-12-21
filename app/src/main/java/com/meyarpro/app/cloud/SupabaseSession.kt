@@ -131,15 +131,14 @@ object SupabaseApi {
     fun userFacingError(error: Throwable, fallback: String): String {
         generateSequence(error) { it.cause }.forEach { cause ->
             when (cause) {
-                is UnknownHostException -> return "تعذر العثور على خادم Supabase. تحقق من رابط المشروع واتصال الإنترنت أو DNS."
-                is SocketTimeoutException -> return "انتهت مهلة الاتصال بخادم Supabase. تحقق من الإنترنت وحاول مرة أخرى."
-                is ConnectException -> return "تعذر الاتصال بخادم Supabase. تحقق من الشبكة وحالة الخدمة."
-                is SSLException -> return "تعذر إنشاء اتصال آمن بخادم Supabase. تحقق من إعدادات الشبكة والوقت والتاريخ."
-                is java.io.IOException -> return "تعذر تبادل البيانات مع Supabase. تحقق من اتصال الإنترنت وحاول مجدداً."
+                is UnknownHostException,
+                is SocketTimeoutException,
+                is ConnectException,
+                is SSLException,
+                is java.io.IOException -> return "تعذر الاتصال بالخدمة. تحقق من الإنترنت وحاول مرة أخرى."
             }
         }
-        val message = error.message.orEmpty()
-        return if (message.startsWith("فشل الاتصال بالخادم")) message else fallback
+        return fallback
     }
 
     fun signIn(email: String, password: String): UserSession {
@@ -191,7 +190,7 @@ object SupabaseApi {
         prefer: String? = null
     ): String {
         check(configured) {
-            "أضف SUPABASE_URL وSUPABASE_PUBLISHABLE_KEY أو SUPABASE_ANON_KEY إلى local.properties ثم أعد مزامنة Gradle"
+            "الخدمات السحابية غير متاحة حاليًا."
         }
         try {
             val base = BuildConfig.SUPABASE_URL.trimEnd('/')

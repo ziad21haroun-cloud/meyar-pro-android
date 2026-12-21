@@ -70,6 +70,11 @@ LICENSE_PUBLIC_JWK={"kty":"RSA","n":"PUBLIC_MODULUS_BASE64URL","e":"AQAB"}
 `LICENSE_PRIVATE_JWK` exclusively in Supabase Edge Function secrets. Do not
 commit `local.properties`.
 
+The Android Actions workflow reads `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
+(or `SUPABASE_ANON_KEY`), and `LICENSE_PUBLIC_JWK` from repository Actions
+secrets when building the APK. The build still succeeds without them, but
+cloud activation and synchronization remain unavailable until they are set.
+
 ## Trial counting
 
 The Android sync worker sends an `operation_id` to the activation function

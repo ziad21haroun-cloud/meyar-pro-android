@@ -199,14 +199,14 @@ interface AccountingDao {
                 entry.debit >= 0.0 &&
                 entry.credit >= 0.0 &&
                 (entry.debit > 0.0).xor(entry.credit > 0.0) &&
-                entry.amount == (if (entry.debit > 0.0) entry.debit else entry.credit)
+                Money.exact(entry.amount).compareTo(
+                    Money.exact(if (entry.debit > 0.0) entry.debit else entry.credit)
+                ) == 0
         }) {
             "تحقق من مبلغ وجهة كل طرف ورقم العملية"
         }
         val balanced = entries.groupBy { it.currency }.all { (_, currencyEntries) ->
-            val debit = currencyEntries.sumOf { it.debit }
-            val credit = currencyEntries.sumOf { it.credit }
-            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+            Money.isExactlyBalanced(currencyEntries.map { it.debit }, currencyEntries.map { it.credit })
         }
         require(balanced) { "القيد غير متوازن لكل عملة" }
         insertLedgerEntries(entries)
@@ -251,8 +251,9 @@ interface AccountingDao {
         }
         require(
             expectedDestinationAmount.isFinite() &&
-                kotlin.math.abs(expectedDestinationAmount - destinationEntry.debit) <=
-                maxOf(0.000001, expectedDestinationAmount * 0.000001)
+                Money.of(expectedDestinationAmount, destinationEntry.currency).compareTo(
+                    Money.of(destinationEntry.debit, destinationEntry.currency)
+                ) == 0
         ) {
             "مبلغا طرفي العملية غير متوازنين وفق سعر الصرف"
         }
@@ -306,14 +307,14 @@ interface AccountingDao {
                 entry.debit >= 0.0 &&
                 entry.credit >= 0.0 &&
                 hasDebit.xor(hasCredit) &&
-                entry.amount == (if (hasDebit) entry.debit else entry.credit)
+                Money.exact(entry.amount).compareTo(
+                    Money.exact(if (hasDebit) entry.debit else entry.credit)
+                ) == 0
         }) {
             "يجب أن يحتوي كل سطر محاسبي على مبلغ صالح في جهة واحدة فقط"
         }
         val balanced = ledgerEntries.groupBy { it.currency }.all { (_, currencyEntries) ->
-            val debit = currencyEntries.sumOf { it.debit }
-            val credit = currencyEntries.sumOf { it.credit }
-            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+            Money.isExactlyBalanced(currencyEntries.map { it.debit }, currencyEntries.map { it.credit })
         }
         require(balanced) { "قيود الفاتورة غير متوازنة" }
 
@@ -483,6 +484,14 @@ interface AccountingDao {
     @Query("SELECT * FROM ledger_entries WHERE deleted = 0 AND accountName = :accountName ORDER BY dateMillis DESC")
     fun observeEntriesForAccount(accountName: String): Flow<List<LedgerEntryEntity>>
 
+    @Query(
+        "SELECT * FROM ledger_entries WHERE deleted = 0 AND " +
+            "(accountId = :accountId OR (accountId IS NULL AND accountName = :accountName " +
+            "AND (SELECT COUNT(*) FROM accounts WHERE name = :accountName) = 1)) " +
+            "ORDER BY dateMillis DESC"
+    )
+    fun observeEntriesForAccountId(accountId: String, accountName: String): Flow<List<LedgerEntryEntity>>
+
     @Insert
     suspend fun insertEntry(entry: LedgerEntryEntity): Long
 
@@ -500,14 +509,16 @@ interface AccountingDao {
                 it.side in setOf("مدين", "دائن") &&
                 it.amount > 0.0 &&
                 it.amount.isFinite() &&
-                it.currency.isNotBlank()
+                it.currency.isNotBlank() &&
+                !it.accountId.isNullOrBlank()
         }) {
             "تحقق من الحساب والجهة والمبلغ والعملة في كل سطر"
         }
         val balanced = lines.groupBy { it.currency }.all { (_, currencyLines) ->
-            val debit = currencyLines.filter { it.side == "مدين" }.sumOf { it.amount }
-            val credit = currencyLines.filter { it.side == "دائن" }.sumOf { it.amount }
-            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+            Money.isExactlyBalanced(
+                currencyLines.filter { it.side == "مدين" }.map { it.amount },
+                currencyLines.filter { it.side == "دائن" }.map { it.amount }
+            )
         }
         require(balanced) { "يجب توازن مجموع المدين والدائن لكل عملة" }
 
@@ -525,6 +536,7 @@ interface AccountingDao {
             LedgerEntryEntity(
                 kind = "قيد يومي",
                 accountName = line.accountName,
+                accountId = line.accountId,
                 amount = line.amount,
                 currency = line.currency,
                 description = header.description,

@@ -38,7 +38,7 @@ class SupabaseSyncWorker(
         statusPreferences.edit().putString("last_sync_status", "جارٍ التحقق والمزامنة").apply()
         return try {
             if (!SupabaseApi.licenseConfigured) {
-                statusPreferences.edit().putString("last_sync_status", "أضف LICENSE_PUBLIC_JWK لتفعيل المزامنة والتحقق من الترخيص").apply()
+                statusPreferences.edit().putString("last_sync_status", "الخدمات السحابية غير متاحة حاليًا.").apply()
                 return Result.failure()
             }
             val store = SupabaseSessionStore(applicationContext)
@@ -160,7 +160,7 @@ class SupabaseSyncWorker(
         } catch (error: IllegalStateException) {
             statusPreferences.edit().putString(
                 "last_sync_status",
-                SupabaseApi.userFacingError(error, error.message ?: "تعذر التحقق")
+                SupabaseApi.userFacingError(error, "تعذر التحقق من الخدمة.")
             ).apply()
             if (error.message?.contains("سجّل الدخول") == true ||
                 error.message?.contains("حساب سحابي مختلف") == true
@@ -404,6 +404,7 @@ private fun boxJson(a: CashBoxEntity) =
 
 private fun ledgerJson(a: LedgerEntryEntity) = JSONObject()
     .put("kind", a.kind).put("account_name", a.accountName).put("counterparty_name", a.counterpartyName)
+    .put("account_sync_id", a.accountId ?: JSONObject.NULL)
     .put("cash_box_name", a.cashBoxName).put("amount", a.amount).put("currency", a.currency)
     .put("exchange_rate", a.exchangeRate).put("description", a.description).put("debit", a.debit)
     .put("credit", a.credit).put("date_millis", a.dateMillis)
@@ -413,6 +414,7 @@ private fun journalHeaderJson(a: JournalHeaderEntity) =
 
 private fun journalLineJson(a: JournalLineEntity, ids: Map<Long, String>) = JSONObject()
     .put("journal_sync_id", ids[a.journalId].orEmpty()).put("account_name", a.accountName)
+    .put("account_sync_id", a.accountId ?: JSONObject.NULL)
     .put("side", a.side).put("amount", a.amount).put("currency", a.currency)
 
 private fun itemJson(a: ItemEntity) = JSONObject()
@@ -465,14 +467,14 @@ private fun JSONObject.ledger(id: Long, syncId: String, updated: Long, deleted: 
     LedgerEntryEntity(id, optString("kind"), optString("account_name"), optString("counterparty_name"),
         optString("cash_box_name"), optDouble("amount"), optString("currency"), optDouble("exchange_rate", 1.0),
         optString("description"), optDouble("debit"), optDouble("credit"), optLong("date_millis"), deleted,
-        updated, syncId, device, operationId)
+        updated, syncId, device, operationId, optNullableString("account_sync_id"))
 
 private fun JSONObject.journalHeader(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     JournalHeaderEntity(id, optString("description"), optLong("date_millis"), deleted, updated, syncId, device, operationId)
 
 private fun JSONObject.journalLine(id: Long, journalId: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     JournalLineEntity(id, journalId, optString("account_name"), optString("side"), optDouble("amount"),
-        optString("currency"), updated, deleted, syncId, device, operationId)
+        optString("currency"), updated, deleted, syncId, device, operationId, optNullableString("account_sync_id"))
 
 private fun JSONObject.item(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     ItemEntity(id, optString("name"), optString("currency", "YER"), optString("barcode"), optDouble("purchase_price"), optDouble("retail_price"),
@@ -515,3 +517,6 @@ private fun JSONObject.staffRole(
 
 private fun JSONObject.optNullableLong(key: String): Long? =
     if (isNull(key)) null else optLong(key)
+
+private fun JSONObject.optNullableString(key: String): String? =
+    if (isNull(key)) null else optString(key).takeIf(String::isNotBlank)

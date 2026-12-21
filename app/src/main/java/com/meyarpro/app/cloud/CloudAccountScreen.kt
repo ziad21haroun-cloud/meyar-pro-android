@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.meyarpro.app.normalizeNumericInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -45,18 +46,25 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember {
-        mutableStateOf(
-            if (SupabaseApi.licenseConfigured) "المزامنة تعمل عند توفر الإنترنت."
-            else if (SupabaseApi.configured) "تم إعداد اتصال Supabase. لإكمال المزامنة والتحقق من الترخيص أضف LICENSE_PUBLIC_JWK."
-            else
-                "أضف رابط Supabase ومفتاح anon إلى local.properties أولاً."
-        )
+        mutableStateOf(if (SupabaseApi.licenseConfigured) "المزامنة السحابية جاهزة." else "الخدمات السحابية غير متاحة حاليًا؛ بياناتك محفوظة على الجهاز.")
     }
     LaunchedEffect(session.value != null) {
         while (session.value != null) {
             val status = context.getSharedPreferences("cloud_sync", 0)
                 .getString("last_sync_status", null)
-            if (status != null) message = status
+            if (status != null) {
+                message = when (status) {
+                    "جارٍ التحقق والمزامنة",
+                    "الخدمات السحابية غير متاحة حاليًا.",
+                    "اكتملت المزامنة",
+                    "تم تنزيل البيانات؛ بقيت عمليات تحتاج إلى تفعيل صالح للرفع",
+                    "تعذر الاتصال بالخدمة. تحقق من الإنترنت وحاول مرة أخرى.",
+                    "لا يوجد اتصال بالإنترنت؛ ستتم إعادة المحاولة",
+                    "تعذر التحقق من الخدمة.",
+                    "تعذر إكمال المزامنة؛ ستتم إعادة المحاولة" -> status
+                    else -> "تعذر إكمال المزامنة حاليًا."
+                }
+            }
             delay(1500)
         }
     }
@@ -75,13 +83,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
         ) {
             if (!SupabaseApi.configured) {
                 Text(message)
-                Text("الإعداد المطلوب في local.properties:")
-                Text("SUPABASE_URL=https://YOUR_PROJECT.supabase.co")
-                Text("SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLIC_KEY")
-                Text("أو SUPABASE_ANON_KEY إذا كان مشروعك يستخدم المفتاح القديم")
-                Text("LICENSE_PUBLIC_JWK={...}")
             } else if (session.value == null) {
-                Text("خادم المشروع: ${SupabaseApi.configuredHost}")
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it },
@@ -90,7 +92,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                 )
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it },
+                    onValueChange = { phone = normalizeNumericInput(it) },
                     label = { Text("رقم الهاتف للحساب الجديد") },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -125,7 +127,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                     SyncScheduler.syncNow(context)
                                     message = "تم تسجيل الدخول. ستبدأ المزامنة."
                                 } else {
-                                    message = "تم تسجيل الدخول إلى Supabase. أضف LICENSE_PUBLIC_JWK لبدء مزامنة البيانات."
+                                    message = "تم تسجيل الدخول، لكن الخدمات السحابية غير متاحة حاليًا."
                                 }
                             } catch (error: Exception) {
                                 message = SupabaseApi.userFacingError(error, "تعذر تسجيل الدخول")
@@ -159,7 +161,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                         SyncScheduler.syncNow(context)
                                         message = "تم إنشاء الحساب وتسجيل الدخول. بدأت المزامنة."
                                     } else {
-                                        message = "تم إنشاء الحساب وتسجيل الدخول إلى Supabase. أضف LICENSE_PUBLIC_JWK لبدء المزامنة."
+                                        message = "تم إنشاء الحساب، لكن الخدمات السحابية غير متاحة حاليًا."
                                     }
                                 }
                             } catch (error: Exception) {
@@ -199,7 +201,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                         SyncScheduler.syncNow(context)
                         message = "بدأت المزامنة. قد تستغرق وقتاً بحسب كمية البيانات."
                     }
-                ) { Text(if (SupabaseApi.licenseConfigured) "مزامنة الآن" else "المزامنة تحتاج إلى إعداد الترخيص") }
+                ) { Text("مزامنة الآن") }
                 Button(
                     enabled = !busy && SupabaseApi.licenseConfigured,
                     modifier = Modifier.fillMaxWidth(),
@@ -218,7 +220,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                     )).also { LicenseVerifier.verifyAndCache(context, it) }
                                 }
                                 LicenseVerifier.verifyAndCache(context, activation)
-                                message = "حالة التفعيل: ${activation.optString("status")}\nاستخدم التطبيق دون إنترنت لمدة تصل إلى 7 أيام بعد التحقق."
+                                message = "حالة التفعيل: ${activation.optString("status")}\nيمكن استخدام التطبيق دون إنترنت لمدة تصل إلى 72 ساعة بعد التحقق."
                             } catch (error: Exception) {
                                 message = SupabaseApi.userFacingError(error, "تعذر التحقق من التفعيل")
                             } finally {
@@ -226,7 +228,7 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                ) { Text(if (SupabaseApi.licenseConfigured) "التحقق من حالة التفعيل" else "التحقق يحتاج إلى إعداد مفتاح الترخيص") }
+                ) { Text("التحقق من حالة التفعيل") }
                 TextButton(onClick = {
                     store.clear()
                     session.value = null
