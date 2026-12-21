@@ -2726,7 +2726,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
     }.sumOf { it.total }
     val salesGrowth = if (salesPreviousMonth > 0.0) {
         ((salesThisMonth - salesPreviousMonth) / salesPreviousMonth * 100.0)
-    } else 0.0
+    } else BigDecimal.ZERO
     val debit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.debit }).toDouble()
     val credit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.credit }).toDouble()
     val receivables = accounts.filter { it.deleted.not() && it.type.contains("عميل") }
