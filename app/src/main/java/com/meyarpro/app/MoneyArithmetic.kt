@@ -6,6 +6,9 @@ import java.math.MathContext
 internal operator fun BigDecimal.compareTo(other: Double): Int =
     compareTo(BigDecimal.valueOf(other))
 
+internal operator fun BigDecimal.compareTo(other: Int): Int =
+    compareTo(BigDecimal.valueOf(other.toLong()))
+
 internal operator fun BigDecimal.plus(other: BigDecimal): BigDecimal =
     add(other)
 
@@ -35,5 +38,8 @@ internal operator fun Double.times(other: BigDecimal): BigDecimal =
 
 internal fun BigDecimal.coerceAtLeast(minimum: Double): BigDecimal =
     if (compareTo(minimum) < 0) BigDecimal.valueOf(minimum) else this
+
+internal fun BigDecimal.coerceAtLeast(minimum: Int): BigDecimal =
+    if (compareTo(minimum) < 0) BigDecimal.valueOf(minimum.toLong()) else this
 
 internal fun BigDecimal.isFinite(): Boolean = true

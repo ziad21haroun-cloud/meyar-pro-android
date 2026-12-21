@@ -1074,7 +1074,8 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
                 else -> 0.0
             }
         }
-        "الصرفيات" -> entries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }.sumOf { it.amount }
+        "الصرفيات" -> entries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }
+            .sumOf { it.amount }.toDouble()
         else -> 0.0
     }
     val count = when (card.title) {
@@ -1652,7 +1653,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
     val baseCurrency = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
         .getString("base", "YER") ?: "YER"
     val balance = preciseBalance(
-        if (showOpeningBalance && currencyFilter == baseCurrency) account.openingBalance else 0.0,
+        if (showOpeningBalance && currencyFilter == baseCurrency) account.openingBalance else BigDecimal.ZERO,
         entries.filter { it.currency == currencyFilter }
     )
 
@@ -1791,7 +1792,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                                         dao.insertBalancedEntries(
                                             debtAdjustmentEntries(
                                                 account = account,
-                                                amount = Money.exact(value),
+                                                amount = value,
                                                 side = "عليه",
                                                 currency = if (showCurrencyField) currency else getConfiguredCurrencies(context).first(),
                                                 description = description.trim(),
@@ -1821,7 +1822,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                                         dao.insertBalancedEntries(
                                             debtAdjustmentEntries(
                                                 account = account,
-                                                amount = Money.exact(value),
+                                                amount = value,
                                                 side = "له",
                                                 currency = if (showCurrencyField) currency else getConfiguredCurrencies(context).first(),
                                                 description = description.trim(),

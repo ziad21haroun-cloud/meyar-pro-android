@@ -248,8 +248,7 @@ interface AccountingDao {
             sourceEntry.credit * sourceEntry.exchangeRate
         }
         require(
-            expectedDestinationAmount.isFinite() &&
-                Money.of(expectedDestinationAmount, destinationEntry.currency).compareTo(
+            Money.of(expectedDestinationAmount, destinationEntry.currency).compareTo(
                     Money.of(destinationEntry.debit, destinationEntry.currency)
                 ) == 0
         ) {
