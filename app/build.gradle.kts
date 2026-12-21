@@ -32,6 +32,7 @@ android {
         versionName = "1.0.0"
         buildConfigField("String", "SUPABASE_URL", buildConfigValue("SUPABASE_URL"))
         buildConfigField("String", "SUPABASE_ANON_KEY", buildConfigValue("SUPABASE_ANON_KEY"))
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigValue("SUPABASE_PUBLISHABLE_KEY"))
         buildConfigField("String", "LICENSE_PUBLIC_JWK", buildConfigValue("LICENSE_PUBLIC_JWK"))
     }
 

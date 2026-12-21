@@ -113,13 +113,17 @@ class SupabaseSessionStore(context: Context) {
 }
 
 object SupabaseApi {
+    val apiKey: String
+        get() = BuildConfig.SUPABASE_PUBLISHABLE_KEY.takeIf(String::isNotBlank)
+            ?: BuildConfig.SUPABASE_ANON_KEY
+
     val configuredHost: String?
         get() = runCatching { URL(BuildConfig.SUPABASE_URL).host.takeIf(String::isNotBlank) }.getOrNull()
 
     val configured: Boolean
         get() = configuredHost != null &&
             BuildConfig.SUPABASE_URL.startsWith("https://") &&
-            BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
+            apiKey.isNotBlank()
 
     val licenseConfigured: Boolean
         get() = configured && BuildConfig.LICENSE_PUBLIC_JWK.isNotBlank()
@@ -143,7 +147,7 @@ object SupabaseApi {
             path = "/auth/v1/token?grant_type=password",
             method = "POST",
             body = JSONObject().put("email", email).put("password", password).toString(),
-            bearer = BuildConfig.SUPABASE_ANON_KEY
+            bearer = apiKey
         )
         return sessionFrom(response)
     }
@@ -157,7 +161,7 @@ object SupabaseApi {
                 .put("password", password)
                 .put("data", JSONObject().put("full_name", fullName).put("phone", phone))
                 .toString(),
-            bearer = BuildConfig.SUPABASE_ANON_KEY
+            bearer = apiKey
         )
         val json = JSONObject(response)
         return if (json.optString("access_token").isNotBlank()) sessionFrom(response) else null
@@ -168,7 +172,7 @@ object SupabaseApi {
             path = "/auth/v1/token?grant_type=refresh_token",
             method = "POST",
             body = JSONObject().put("refresh_token", session.refreshToken).toString(),
-            bearer = BuildConfig.SUPABASE_ANON_KEY
+            bearer = apiKey
         )
         return sessionFrom(response, session.userId)
     }
@@ -187,7 +191,7 @@ object SupabaseApi {
         prefer: String? = null
     ): String {
         check(configured) {
-            "أضف SUPABASE_URL وSUPABASE_ANON_KEY إلى local.properties ثم أعد مزامنة Gradle"
+            "أضف SUPABASE_URL وSUPABASE_PUBLISHABLE_KEY أو SUPABASE_ANON_KEY إلى local.properties ثم أعد مزامنة Gradle"
         }
         try {
             val base = BuildConfig.SUPABASE_URL.trimEnd('/')
@@ -195,7 +199,7 @@ object SupabaseApi {
                 requestMethod = method
                 connectTimeout = 20_000
                 readTimeout = 30_000
-                setRequestProperty("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                setRequestProperty("apikey", apiKey)
                 setRequestProperty("Authorization", "Bearer $bearer")
                 setRequestProperty("Accept", "application/json")
                 if (prefer != null) setRequestProperty("Prefer", prefer)

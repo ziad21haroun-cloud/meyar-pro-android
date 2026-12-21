@@ -60,7 +60,7 @@ internal fun UpdateScreen(onBack: () -> Unit) {
                                 val response = SupabaseApi.request(
                                     path = "/rest/v1/app_releases?select=version_code,version_name,download_url,release_notes&active=eq.true&order=version_code.desc&limit=1",
                                     method = "GET",
-                                    bearer = com.meyarpro.app.BuildConfig.SUPABASE_ANON_KEY
+                                    bearer = SupabaseApi.apiKey
                                 )
                                 JSONArray(response).optJSONObject(0)
                             }

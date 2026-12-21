@@ -153,7 +153,7 @@ internal fun ActivationScreen(
                     if (deviceId == null) {
                         message = "تعذر قراءة معرّف Android على هذا الجهاز"
                     } else if (!SupabaseApi.configured) {
-                        message = "اتصال Supabase غير مُهيأ؛ أضف SUPABASE_URL وSUPABASE_ANON_KEY."
+                        message = "اتصال Supabase غير مُهيأ؛ أضف SUPABASE_URL وSUPABASE_PUBLISHABLE_KEY أو SUPABASE_ANON_KEY."
                     } else if (!SupabaseApi.licenseConfigured) {
                         message = "تم إعداد Supabase، لكن التحقق من الترخيص يحتاج LICENSE_PUBLIC_JWK."
                     } else if (session.value == null) {

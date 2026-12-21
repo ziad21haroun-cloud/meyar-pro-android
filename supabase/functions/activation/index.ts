@@ -40,7 +40,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
   if (request.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")?.replace(/\/+$/, "");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const anonKey = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? Deno.env.get("SUPABASE_ANON_KEY");
   const privateJwkValue = Deno.env.get("LICENSE_PRIVATE_JWK");
   if (!supabaseUrl || !anonKey || !privateJwkValue) {
     console.error("Activation function is missing required server secrets.");

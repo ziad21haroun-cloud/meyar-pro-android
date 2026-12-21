@@ -77,7 +77,8 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                 Text(message)
                 Text("الإعداد المطلوب في local.properties:")
                 Text("SUPABASE_URL=https://YOUR_PROJECT.supabase.co")
-                Text("SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY")
+                Text("SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLIC_KEY")
+                Text("أو SUPABASE_ANON_KEY إذا كان مشروعك يستخدم المفتاح القديم")
                 Text("LICENSE_PUBLIC_JWK={...}")
             } else if (session.value == null) {
                 Text("خادم المشروع: ${SupabaseApi.configuredHost}")

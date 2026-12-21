@@ -10,7 +10,8 @@ counted once per synchronized `operation_id`.
 1. Apply `migrations/20261221000000_activation_licenses.sql` in the Supabase SQL
    editor, or apply it with the Supabase CLI.
 2. Deploy `functions/activation` with the Supabase CLI.
-3. Set the Edge Function secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and
+3. Set the Edge Function secrets `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or
+   the legacy `SUPABASE_ANON_KEY`), and
    `LICENSE_PRIVATE_JWK`. The private JWK must be the RSA private key whose
    public `n` and `e` values are placed in the Android app.
 4. Create an authenticated Supabase user for the administrator, then insert that
@@ -27,7 +28,7 @@ Typical CLI commands (run from a linked Supabase project):
 ```sh
 supabase db push
 supabase secrets set SUPABASE_URL=https://YOUR_PROJECT.supabase.co \
-  SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY \
+  SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLIC_KEY \
   LICENSE_PRIVATE_JWK='FULL_RSA_PRIVATE_JWK_JSON'
 supabase functions deploy activation
 ```
@@ -60,11 +61,12 @@ variables or the untracked `local.properties` file in the project root:
 
 ```properties
 SUPABASE_URL=https://YOUR_PROJECT.supabase.co
-SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY
+SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLIC_KEY
 LICENSE_PUBLIC_JWK={"kty":"RSA","n":"PUBLIC_MODULUS_BASE64URL","e":"AQAB"}
 ```
 
-`SUPABASE_ANON_KEY` and `LICENSE_PUBLIC_JWK` are public client values. Keep
+`SUPABASE_PUBLISHABLE_KEY` (or legacy `SUPABASE_ANON_KEY`) and
+`LICENSE_PUBLIC_JWK` are public client values. Keep
 `LICENSE_PRIVATE_JWK` exclusively in Supabase Edge Function secrets. Do not
 commit `local.properties`.
 
