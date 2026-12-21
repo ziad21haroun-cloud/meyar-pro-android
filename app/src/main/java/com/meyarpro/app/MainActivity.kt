@@ -119,6 +119,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
 import java.text.NumberFormat
+import java.math.BigDecimal
 import java.util.Calendar
 import java.util.Locale
 
@@ -158,10 +159,8 @@ internal fun parseLocalizedInt(value: String): Int? =
 private fun preciseLedgerNet(entries: Iterable<LedgerEntryEntity>): Double =
     Money.netExact(entries.map { it.debit }, entries.map { it.credit }).toDouble()
 
-private fun preciseBalance(openingBalance: Double, entries: Iterable<LedgerEntryEntity>): Double =
-    Money.exact(openingBalance)
-        .add(Money.netExact(entries.map { it.debit }, entries.map { it.credit }))
-        .toDouble()
+private fun preciseBalance(openingBalance: BigDecimal, entries: Iterable<LedgerEntryEntity>): BigDecimal =
+    openingBalance.add(Money.netExact(entries.map { it.debit }, entries.map { it.credit }))
 
 class MainActivity : ComponentActivity() {
     fun authenticateBiometric(onSuccess: () -> Unit, onError: (String) -> Unit) {
@@ -907,11 +906,11 @@ private fun VoucherDialog(
                             name = name,
                             phone = phone,
                             type = accountType,
-                            creditLimit = limit,
+                            creditLimit = Money.exact(limit),
                             defaultCashBox = box,
                             messageMethod = method,
                             sendTiming = timing,
-                            openingBalance = opening,
+                            openingBalance = Money.exact(opening),
                             notes = notes
                         )
                     )
@@ -1004,11 +1003,11 @@ private fun debtAdjustmentEntries(
             kind = "مديونية",
             accountName = account.name,
             accountId = account.syncId,
-            amount = amount,
+            amount = Money.exact(amount),
             currency = currency,
             description = description,
-            debit = accountDebit,
-            credit = accountCredit,
+            debit = Money.exact(accountDebit),
+            credit = Money.exact(accountCredit),
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -1018,11 +1017,11 @@ private fun debtAdjustmentEntries(
             kind = "مقابل مديونية",
             accountName = "أرصدة أولية وتسويات",
             counterpartyName = account.name,
-            amount = amount,
+            amount = Money.exact(amount),
             currency = currency,
             description = description,
-            debit = accountCredit,
-            credit = accountDebit,
+            debit = Money.exact(accountCredit),
+            credit = Money.exact(accountDebit),
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -1056,7 +1055,7 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
                     (it.accountId != null || accounts.count { row -> row.name == account.name } == 1) &&
                     it.currency == baseCurrency
             }
-        return preciseBalance(account.openingBalance, accountEntries)
+        return preciseBalance(account.openingBalance, accountEntries).toDouble()
     }
 
     val debtAccounts = accounts.filter { it.type == "ديون" || it.type == "الديون" ||
@@ -1230,11 +1229,11 @@ private fun AccountsScreen(
                     name = name,
                     phone = phone,
                     type = type,
-                    creditLimit = limit,
+                    creditLimit = Money.exact(limit),
                     defaultCashBox = box,
                     messageMethod = method,
                     sendTiming = timing,
-                    openingBalance = opening,
+                    openingBalance = Money.exact(opening),
                     notes = notes,
                     updatedAt = now,
                     deviceId = deviceId
@@ -1244,11 +1243,11 @@ private fun AccountsScreen(
                     name = name,
                     phone = phone,
                     type = type,
-                    creditLimit = limit,
+                    creditLimit = Money.exact(limit),
                     defaultCashBox = box,
                     messageMethod = method,
                     sendTiming = timing,
-                    openingBalance = opening,
+                    openingBalance = Money.exact(opening),
                     notes = notes,
                     updatedAt = now,
                     deviceId = deviceId,
@@ -1343,10 +1342,10 @@ private fun AccountDialog(
     var opening by remember(existingAccount) { mutableStateOf(existingAccount?.openingBalance?.toString().orEmpty()) }
     var notes by remember(existingAccount) { mutableStateOf(existingAccount?.notes ?: "") }
     var creditLimitEnabled by remember(existingAccount) {
-        mutableStateOf(existingAccount != null && existingAccount.creditLimit > 0.0)
+        mutableStateOf(existingAccount != null && existingAccount.creditLimit > BigDecimal.ZERO)
     }
     var openingEnabled by remember(existingAccount) {
-        mutableStateOf(existingAccount != null && existingAccount.openingBalance != 0.0)
+        mutableStateOf(existingAccount != null && existingAccount.openingBalance.compareTo(BigDecimal.ZERO) != 0)
     }
     var showCashBoxes by remember { mutableStateOf(false) }
     var showExplanation by remember { mutableStateOf(false) }
@@ -1792,7 +1791,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                                         dao.insertBalancedEntries(
                                             debtAdjustmentEntries(
                                                 account = account,
-                                                amount = value,
+                                                amount = Money.exact(value),
                                                 side = "عليه",
                                                 currency = if (showCurrencyField) currency else getConfiguredCurrencies(context).first(),
                                                 description = description.trim(),
@@ -1822,7 +1821,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                                         dao.insertBalancedEntries(
                                             debtAdjustmentEntries(
                                                 account = account,
-                                                amount = value,
+                                                amount = Money.exact(value),
                                                 side = "له",
                                                 currency = if (showCurrencyField) currency else getConfiguredCurrencies(context).first(),
                                                 description = description.trim(),
@@ -1903,11 +1902,11 @@ private fun voucherEntries(
             accountName = account.name,
             accountId = account.syncId,
             counterpartyName = cashBox,
-            amount = amount,
+            amount = Money.exact(amount),
             currency = currency,
             description = description,
-            debit = accountDebit,
-            credit = accountCredit,
+            debit = Money.exact(accountDebit),
+            credit = Money.exact(accountCredit),
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -1917,11 +1916,11 @@ private fun voucherEntries(
             kind = type,
             counterpartyName = account.name,
             cashBoxName = cashBox,
-            amount = amount,
+            amount = Money.exact(amount),
             currency = currency,
             description = description,
-            debit = accountCredit,
-            credit = accountDebit,
+            debit = Money.exact(accountCredit),
+            credit = Money.exact(accountDebit),
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -2021,11 +2020,11 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
                                 accountName = source.trim(),
                                 counterpartyName = destination.trim(),
                                 cashBoxName = source.trim(),
-                                amount = outgoingAmount,
+                                amount = Money.exact(outgoingAmount),
                                 currency = currency,
-                                exchangeRate = if (isExchange) exchangeRate ?: 1.0 else 1.0,
+                                exchangeRate = Money.exact(if (isExchange) exchangeRate ?: 1.0 else 1.0),
                                 description = description.trim(),
-                                credit = outgoingAmount,
+                                credit = Money.exact(outgoingAmount),
                                 dateMillis = now,
                                 updatedAt = now,
                                 deviceId = deviceId,
@@ -2036,11 +2035,11 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
                                 accountName = destination.trim(),
                                 counterpartyName = source.trim(),
                                 cashBoxName = destination.trim(),
-                                amount = incomingAmount,
+                                amount = Money.exact(incomingAmount),
                                 currency = if (isExchange) destinationCurrency else currency,
-                                exchangeRate = if (isExchange) exchangeRate ?: 1.0 else 1.0,
+                                exchangeRate = Money.exact(if (isExchange) exchangeRate ?: 1.0 else 1.0),
                                 description = description.trim(),
-                                debit = incomingAmount,
+                                debit = Money.exact(incomingAmount),
                                 dateMillis = now,
                                 updatedAt = now,
                                 deviceId = deviceId,
@@ -2111,7 +2110,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
                                         journalId = 0,
                                         accountName = selectedDebitAccount.name,
                                         side = "مدين",
-                                        amount = journalAmount,
+                                        amount = Money.exact(journalAmount),
                                         currency = currency.trim(),
                                         accountId = selectedDebitAccount.syncId
                                     ),
@@ -2119,7 +2118,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
                                         journalId = 0,
                                         accountName = selectedCreditAccount.name,
                                         side = "دائن",
-                                        amount = journalAmount,
+                                        amount = Money.exact(journalAmount),
                                         currency = currency.trim(),
                                         accountId = selectedCreditAccount.syncId
                                     )
@@ -2378,7 +2377,7 @@ private fun CashBoxesScreen(db: MeyarDatabase, onBack: () -> Unit, openAddCashBo
                             CashBoxEntity(
                                 name = name.trim(),
                                 currency = currency.trim(),
-                                openingBalance = parseLocalizedDouble(opening) ?: 0.0
+                                openingBalance = Money.exact(parseLocalizedDouble(opening) ?: 0.0)
                             )
                         )
                         showAdd = false
@@ -3402,3 +3401,4 @@ private fun DocumentDesignScreen(onBack: () -> Unit) {
 }
 
 private fun formatNumber(value: Double): String = NumberFormat.getNumberInstance(ArabicNumberLocale).format(value)
+private fun formatNumber(value: BigDecimal): String = NumberFormat.getNumberInstance(ArabicNumberLocale).format(value)

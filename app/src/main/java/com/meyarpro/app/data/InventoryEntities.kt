@@ -3,6 +3,7 @@ package com.meyarpro.app.data
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import java.math.BigDecimal
 import java.util.UUID
 
 @Entity(tableName = "items")
@@ -11,9 +12,9 @@ data class ItemEntity(
     val name: String,
     @ColumnInfo(defaultValue = "'YER'") val currency: String = "YER",
     val barcode: String = "",
-    val purchasePrice: Double = 0.0,
-    val retailPrice: Double = 0.0,
-    val wholesalePrice: Double = 0.0,
+    val purchasePrice: BigDecimal = BigDecimal.ZERO,
+    val retailPrice: BigDecimal = BigDecimal.ZERO,
+    val wholesalePrice: BigDecimal = BigDecimal.ZERO,
     val baseUnit: String = "حبة",
     val expiryMillis: Long? = null,
     val imagePath: String = "",
@@ -42,7 +43,7 @@ data class StockMovementEntity(
     val itemId: Long,
     val warehouseId: Long,
     val quantity: Double,
-    val unitCost: Double,
+    val unitCost: BigDecimal,
     val kind: String,
     val referenceId: Long = 0,
     val dateMillis: Long = System.currentTimeMillis(),
@@ -60,11 +61,11 @@ data class InvoiceEntity(
     @ColumnInfo(defaultValue = "'YER'") val currency: String = "YER",
     val partyName: String = "",
     val warehouseId: Long = 0,
-    val subtotal: Double,
-    val discountAmount: Double = 0.0,
-    val taxAmount: Double = 0.0,
-    val total: Double,
-    val paidAmount: Double = 0.0,
+    val subtotal: BigDecimal,
+    val discountAmount: BigDecimal = BigDecimal.ZERO,
+    val taxAmount: BigDecimal = BigDecimal.ZERO,
+    val total: BigDecimal,
+    val paidAmount: BigDecimal = BigDecimal.ZERO,
     val status: String = "مسودة",
     val dateMillis: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
@@ -81,10 +82,10 @@ data class InvoiceLineEntity(
     val invoiceId: Long,
     val itemId: Long,
     val quantity: Double,
-    val unitPrice: Double,
-    val costPrice: Double,
-    val discountAmount: Double = 0.0,
-    val taxAmount: Double = 0.0,
+    val unitPrice: BigDecimal,
+    val costPrice: BigDecimal,
+    val discountAmount: BigDecimal = BigDecimal.ZERO,
+    val taxAmount: BigDecimal = BigDecimal.ZERO,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString(),

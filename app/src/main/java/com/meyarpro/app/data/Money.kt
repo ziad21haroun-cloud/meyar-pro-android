@@ -11,30 +11,30 @@ object Money {
         "JOD" to 3
     )
 
-    fun of(value: Double, currency: String = "YER"): BigDecimal =
-        BigDecimal.valueOf(value).setScale(
+    fun of(value: BigDecimal, currency: String = "YER"): BigDecimal =
+        value.setScale(
             scaleCurrencies[currency.uppercase()] ?: 2,
             RoundingMode.HALF_UP
         )
 
+    fun exact(value: BigDecimal): BigDecimal = value
     fun exact(value: Double): BigDecimal = BigDecimal.valueOf(value)
 
-    fun sumExact(values: Iterable<Double>): BigDecimal =
-        values.fold(BigDecimal.ZERO) { total, value -> total.add(exact(value)) }
+    fun sumExact(values: Iterable<BigDecimal>): BigDecimal =
+        values.fold(BigDecimal.ZERO, BigDecimal::add)
 
-    fun netExact(debits: Iterable<Double>, credits: Iterable<Double>): BigDecimal =
+    fun netExact(debits: Iterable<BigDecimal>, credits: Iterable<BigDecimal>): BigDecimal =
         sumExact(debits).subtract(sumExact(credits))
 
-    fun sum(values: Iterable<Double>, currency: String = "YER"): BigDecimal =
+    fun sum(values: Iterable<BigDecimal>, currency: String = "YER"): BigDecimal =
         values.fold(BigDecimal.ZERO) { total, value -> total.add(of(value, currency)) }
 
-    fun balance(debits: Iterable<Double>, credits: Iterable<Double>, currency: String = "YER"): BigDecimal =
+    fun balance(debits: Iterable<BigDecimal>, credits: Iterable<BigDecimal>, currency: String = "YER"): BigDecimal =
         sum(debits, currency).subtract(sum(credits, currency))
 
-    fun isBalanced(debits: Iterable<Double>, credits: Iterable<Double>, currency: String = "YER"): Boolean =
+    fun isBalanced(debits: Iterable<BigDecimal>, credits: Iterable<BigDecimal>, currency: String = "YER"): Boolean =
         balance(debits, credits, currency).compareTo(BigDecimal.ZERO) == 0
 
-    fun isExactlyBalanced(debits: Iterable<Double>, credits: Iterable<Double>): Boolean =
-        netExact(debits, credits).setScale(8, RoundingMode.HALF_UP)
-            .compareTo(BigDecimal.ZERO) == 0
+    fun isExactlyBalanced(debits: Iterable<BigDecimal>, credits: Iterable<BigDecimal>): Boolean =
+        netExact(debits, credits).compareTo(BigDecimal.ZERO) == 0
 }
