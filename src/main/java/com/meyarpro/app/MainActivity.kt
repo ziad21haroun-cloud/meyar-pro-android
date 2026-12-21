@@ -1,0 +1,2017 @@
+package com.meyarpro.app
+
+import android.os.Bundle
+import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Divider
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.meyarpro.app.data.AccountEntity
+import com.meyarpro.app.data.CashBoxEntity
+import com.meyarpro.app.data.JournalHeaderEntity
+import com.meyarpro.app.data.JournalLineEntity
+import com.meyarpro.app.data.LedgerEntryEntity
+import com.meyarpro.app.data.MeyarDatabase
+import com.meyarpro.app.cloud.CloudAccountScreen
+import com.meyarpro.app.cloud.ActivationScreen
+import com.meyarpro.app.cloud.SupabaseApi
+import com.meyarpro.app.cloud.SupabaseSessionStore
+import com.meyarpro.app.cloud.SyncScheduler
+import com.meyarpro.app.cloud.UpdateScreen
+import com.meyarpro.app.cloud.LicenseVerifier
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.util.Calendar
+import java.util.Locale
+
+private val MeyarGreen = Color(0xFF176B57)
+private val PageBackground = Color(0xFFF5F7F6)
+private val ArabicNumberLocale = Locale.Builder().setLanguage("ar").build()
+private val CreditColor = Color(0xFF176B57)
+private val DebitColor = Color(0xFFB54735)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val db = MeyarDatabase.create(this)
+        if (SupabaseApi.configured && SupabaseSessionStore(this).load() != null) {
+            SyncScheduler.schedule(this)
+        }
+        val backupSettings = getSharedPreferences("meyar_backup", MODE_PRIVATE)
+        if (backupSettings.getBoolean("auto_drive_backup", false) &&
+            backupSettings.getString("drive_tree_uri", null) != null
+        ) {
+            GoogleDriveBackupScheduler.schedule(this)
+        }
+        setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme(colorScheme = lightColorScheme(
+                    primary = MeyarGreen,
+                    onPrimary = Color.White,
+                    secondary = Color(0xFF3B806D),
+                    background = PageBackground,
+                    surface = Color.White
+                )) {
+                    MeyarApp(db)
+                }
+            }
+        }
+    }
+}
+
+private data class HomeAction(val title: String, val symbol: String)
+private data class AccountCard(val title: String, val symbol: String)
+private data class DrawerSection(val title: String, val items: List<String>)
+
+private val quickActions = listOf(
+    HomeAction("سند جديد", "＋"), HomeAction("حوالة جديدة", "⇄"), HomeAction("كشف حساب", "▤"),
+    HomeAction("قيود يومية", "≡"), HomeAction("الحركة اليومية", "◷"), HomeAction("صناديق النقدية", "▣"),
+    HomeAction("فاتورة جديدة", "▧"), HomeAction("صرف عملات", "⇆"), HomeAction("البحث السريع", "⌕")
+)
+private val accountCards = listOf(
+    AccountCard("العملاء", "♙"), AccountCard("الموردون", "♧"), AccountCard("الموظفون", "♙"),
+    AccountCard("الديون", "◈"), AccountCard("الصرفيات", "↗"), AccountCard("أخرى", "⋯")
+)
+private val drawerSections = listOf(
+    DrawerSection("عام", listOf("الرسائل الفورية SMS", "الرسائل الفورية والواتساب", "التقارير", "عروض الأسعار", "الطلبيات", "سلة المحذوفات", "البيانات الشخصية", "تصميم المستندات والمعاينة", "الإعدادات")),
+    DrawerSection("المخازن", listOf("الكاشير", "المخازن", "التحويلات المخزنية", "الجرد المخزني", "تدقيق أسعار صرف الفواتير", "معالجة الأرباح السابقة", "تحديث أسعار الأصناف", "تقارير الربح", "الأصناف", "استيراد الأصناف من إكسل")),
+    DrawerSection("الحسابات", listOf("دليل الحسابات", "العملات", "استيراد الحسابات من إكسل")),
+    DrawerSection("النسخ الاحتياطي", listOf("حفظ نسخة على الهاتف", "حفظ نسخة على تلجرام", "مشاركة نسخة", "جوجل درايف")),
+    DrawerSection("أخرى", listOf("الحساب السحابي", "خادم الويب المحلي (الكمبيوتر)", "معالجة البيانات", "تفعيل التطبيق", "مقترحات", "شرح على يوتيوب", "شروط الخدمة", "سياسة الخصوصية", "تواصل معنا", "تحديث التطبيق", "مشاركة التطبيق", "قيّم التطبيق"))
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MeyarApp(db: MeyarDatabase) {
+    var screen by remember { mutableStateOf("الرئيسية") }
+    val context = LocalContext.current
+    var hasEntered by remember {
+        mutableStateOf(context.getSharedPreferences("meyar_app", android.content.Context.MODE_PRIVATE).getBoolean("entered", false))
+    }
+    var activationLogin by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = hasEntered,
+        drawerContent = {
+            ModalDrawerSheet(modifier = Modifier.width(310.dp), drawerContainerColor = Color.White) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Image(painterResource(R.drawable.ic_meyar_logo), null, Modifier.size(52.dp))
+                    Column { Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 19.sp); Text("الإصدار 1.0.0", color = Color.Gray, fontSize = 12.sp) }
+                }
+                LazyColumn {
+                    drawerSections.forEach { section ->
+                        item { Text(section.title, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = MeyarGreen, fontWeight = FontWeight.Bold) }
+                        section.items.forEach { label -> item {
+                            NavigationDrawerItem(label = { Text(label) }, selected = false, onClick = {
+                                screen = when (label) {
+                                    "الإعدادات" -> "الإعدادات"
+                                    "دليل الحسابات" -> "دليل الحسابات"
+                                    "العملاء" -> "العملاء"
+                                    "الموردون" -> "الموردون"
+                                    "الموظفون" -> "الموظفون"
+                                    "العملات" -> "العملات"
+                                    "خادم الويب المحلي (الكمبيوتر)" -> "خادم الويب المحلي"
+                                    "الأصناف" -> "الأصناف"
+                                    "المخازن" -> "المخازن"
+                                    "الكاشير" -> "الفواتير والكاشير"
+                                    "تقارير الربح" -> "تقارير الربح"
+                                    "سلة المحذوفات" -> "الفواتير والكاشير"
+                                    "الحساب السحابي" -> "الحساب السحابي"
+                                    else -> label
+                                }
+                                scope.launch { drawerState.close() }
+                            }, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+                        } }
+                        item { Divider(Modifier.padding(vertical = 6.dp)) }
+                    }
+                }
+            }
+        }
+    ) {
+        if (!hasEntered) {
+            WelcomeScreen(onEnter = {
+                context.getSharedPreferences("meyar_app", android.content.Context.MODE_PRIVATE)
+                    .edit().putBoolean("entered", true).apply()
+                hasEntered = true
+            })
+        } else {
+            when (screen) {
+            "الرئيسية" -> MeyarHome(onMenu = { scope.launch { drawerState.open() } }, onNavigate = { screen = it }, db = db)
+            "الحساب السحابي" -> CloudAccountScreen(onBack = {
+                screen = if (activationLogin) "تفعيل التطبيق" else "الرئيسية"
+                activationLogin = false
+            })
+            "تفعيل التطبيق" -> ActivationScreen(
+                onBack = { screen = "الرئيسية" },
+                onLogin = {
+                    activationLogin = true
+                    screen = "الحساب السحابي"
+                }
+            )
+            "تحديث التطبيق" -> UpdateScreen(onBack = { screen = "الرئيسية" })
+            "العملاء" -> AccountsScreen(db, onBack = { screen = "الرئيسية" })
+            "إضافة عميل" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, openAddAccount = true)
+            "دليل الحسابات" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, showAllAccounts = true)
+            "الموردون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "مورد")
+            "الموظفون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "موظف")
+            "الديون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "الديون")
+            "سند جديد", "سند قبض", "سند صرف" -> VoucherScreen(db, if (screen == "سند صرف") "سند صرف" else "سند قبض", onBack = { screen = "الرئيسية" })
+            "حوالة جديدة", "صرف عملات" -> TransferScreen(db, screen, onBack = { screen = "الرئيسية" })
+            "قيود يومية" -> JournalScreen(db, onBack = { screen = "الرئيسية" })
+            "الحركة اليومية" -> MovementScreen(db, onBack = { screen = "الرئيسية" })
+            "كشف حساب" -> StatementScreen(db, onBack = { screen = "الرئيسية" })
+            "صناديق النقدية" -> CashBoxesScreen(db, onBack = { screen = "الرئيسية" })
+            "الأصناف" -> ItemsScreen(db, onBack = { screen = "الرئيسية" })
+            "إضافة صنف" -> ItemsScreen(db, onBack = { screen = "الرئيسية" }, openAddItem = true)
+            "صندوق نقدي" -> CashBoxesScreen(db, onBack = { screen = "الرئيسية" }, openAddCashBox = true)
+            "فاتورة جديدة" -> InvoicesScreen(db, onBack = { screen = "الرئيسية" }, openNewInvoice = true)
+            "الفواتير والكاشير", "عروض الأسعار", "الطلبيات" -> InvoicesScreen(db, onBack = { screen = "الرئيسية" })
+            "المخازن" -> WarehousesScreen(db, onBack = { screen = "الرئيسية" })
+            "تقارير الربح" -> ProfitReportsScreen(db, onBack = { screen = "الرئيسية" })
+            "حفظ نسخة على الهاتف", "حفظ نسخة على تلجرام", "مشاركة نسخة", "جوجل درايف" ->
+                BackupScreen(db, onBack = { screen = "الرئيسية" })
+            "البحث السريع" -> QuickSearchScreen(db, onBack = { screen = "الرئيسية" })
+            "الإعدادات" -> SettingsScreen(onBack = { screen = "الرئيسية" }, onNavigate = { screen = it })
+            "البيانات الشخصية" -> PersonalDataScreen(onBack = { screen = "الرئيسية" })
+            "تصميم المستندات والمعاينة" -> DocumentDesignScreen(onBack = { screen = "الرئيسية" })
+            "النسخ الاحتياطي" -> BackupScreen(db, onBack = { screen = "الرئيسية" })
+            "خادم الويب المحلي" -> LocalWebServerScreen(onBack = { screen = "الرئيسية" })
+            "العملات" -> CurrenciesScreen(onBack = { screen = "الرئيسية" })
+            "تواصل معنا" -> ContactScreen(onBack = { screen = "الرئيسية" })
+            "سياسة الخصوصية" -> PolicyScreen("سياسة الخصوصية", onBack = { screen = "الرئيسية" })
+            "شروط الخدمة" -> PolicyScreen("شروط الخدمة", onBack = { screen = "الرئيسية" })
+            "مقترحات" -> ContactScreen(onBack = { screen = "الرئيسية" }, suggestions = true)
+                else -> SimpleScreen(screen, db = db, onBack = { screen = "الرئيسية" })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: MeyarDatabase) {
+    val accounts by db.accountingDao().observeAccounts().collectAsState(initial = emptyList())
+    val entries by db.accountingDao().observeEntries().collectAsState(initial = emptyList())
+    val items by db.accountingDao().observeItems().collectAsState(initial = emptyList())
+    val stockMovements by db.accountingDao().observeStockMovements().collectAsState(initial = emptyList())
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val licenseCanWrite = LicenseVerifier.canWrite(context)
+    var showVoucher by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    val lowStockItems = items.filter { item ->
+        item.minStock > 0.0 &&
+            stockMovements.filter { it.itemId == item.id && !it.deleted }.sumOf { it.quantity } <= item.minStock
+    }
+    val baseCurrency = getConfiguredCurrencies(context).first()
+    val debtAccounts = accounts.filter { account ->
+        account.openingBalance + entries.filter { it.accountName == account.name && it.currency == baseCurrency }
+            .sumOf { it.debit - it.credit } > 0.0
+    }
+
+    Scaffold(
+        containerColor = PageBackground,
+        topBar = { TopAppBar(title = { Text("معيار برو", fontWeight = FontWeight.Bold) }, navigationIcon = { IconButton(onClick = onMenu) { Text("☰", fontSize = 22.sp) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White), actions = {
+            listOf("＋", "⟳", "🔔", "⌕").forEachIndexed { index, symbol ->
+                IconButton(onClick = {
+                    when (index) {
+                        0 -> dialog = "إضافة سريعة"
+                        1 -> onNavigate("الحساب السحابي")
+                        2 -> dialog = "الإشعارات"
+                        else -> onNavigate("البحث السريع")
+                    }
+                }) { Text(symbol, fontSize = 18.sp) }
+            }
+        }) },
+        floatingActionButton = { FloatingActionButton(onClick = { dialog = "إضافة سريعة" }, containerColor = MeyarGreen, contentColor = Color.White) { Text("＋", fontSize = 28.sp) } }
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)) {
+            if (!licenseCanWrite) {
+                item { Card(onClick = { onNavigate("تفعيل التطبيق") }, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF0D8)), shape = RoundedCornerShape(14.dp)) { Text("!  لم يتم التفعيل حتى الآن", Modifier.padding(16.dp), color = Color(0xFF754600), fontWeight = FontWeight.Bold) } }
+            }
+            item { Text("الوصول السريع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            item { LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().height(252.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(quickActions) { action -> Card(onClick = {
+                if (action.title == "سند جديد") showVoucher = true else if (action.title == "حوالة جديدة") onNavigate("حوالة جديدة") else if (action.title == "صرف عملات") onNavigate("صرف عملات") else onNavigate(action.title)
+            }, modifier = Modifier.height(76.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) { Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text(action.symbol, color = MeyarGreen, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text(action.title, textAlign = TextAlign.Center, fontSize = 11.sp) } } } } }
+            item { Text("الأرصدة والحسابات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            item { LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().height(300.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(accountCards) { card -> AccountBalanceCard(card, accounts, entries) { onNavigate(if (card.title == "العملاء") "العملاء" else if (card.title == "الموردون") "الموردون" else if (card.title == "الموظفون") "الموظفون" else card.title) } } } }
+            item { Text("الإصدار 1.0.0  •  واتساب  •  تلجرام  •  فيسبوك  •  يوتيوب", Modifier.fillMaxWidth(), color = Color.Gray, textAlign = TextAlign.Center, fontSize = 12.sp) }
+        }
+    }
+    if (showVoucher) {
+        VoucherDialog(
+            db = db,
+            onDismiss = { showVoucher = false },
+            onSave = { type, account, amount, side, cashBox, currency, description, dateMillis ->
+                if (LicenseVerifier.requireWriteAccess(context)) {
+                    val now = System.currentTimeMillis()
+                    val operationId = java.util.UUID.randomUUID().toString()
+                    val value = amount
+                    scope.launch {
+                        db.accountingDao().insertEntry(
+                            LedgerEntryEntity(
+                                kind = type,
+                                accountName = account.name,
+                                cashBoxName = cashBox.ifBlank { account.defaultCashBox },
+                                amount = value,
+                                currency = currency.ifBlank { getConfiguredCurrencies(context).first() },
+                                description = description,
+                                debit = if (side == "عليه") value else 0.0,
+                                credit = if (side == "له") value else 0.0,
+                                dateMillis = dateMillis,
+                                updatedAt = now,
+                                deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context),
+                                operationId = operationId
+                            )
+                        )
+                        showVoucher = false
+                    }
+                }
+            }
+        )
+    }
+    dialog?.let { label ->
+        if (label == "إضافة سريعة") {
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("إضافة سريعة") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            "سند جديد" to "سند جديد",
+                            "فاتورة جديدة" to "فاتورة جديدة",
+                            "إضافة عميل" to "إضافة عميل",
+                            "إضافة صنف" to "إضافة صنف",
+                            "صندوق نقدي" to "صندوق نقدي"
+                        ).forEach { (title, destination) ->
+                            TextButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    dialog = null
+                                    if (destination == "سند جديد") showVoucher = true
+                                    else onNavigate(destination)
+                                }
+                            ) { Text(title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dialog = null }) { Text("إغلاق") } }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("الإشعارات") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("أصناف عند الحد الأدنى للمخزون: ${lowStockItems.size}")
+                        if (lowStockItems.isNotEmpty()) {
+                            Text(lowStockItems.take(5).joinToString("، ") { it.name })
+                        }
+                        Text("حسابات عليها رصيد: ${debtAccounts.size}")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dialog = null }) { Text("حسناً") } }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoucherDialog(
+    db: MeyarDatabase,
+    onDismiss: () -> Unit,
+    onSave: (String, AccountEntity, Double, String, String, String, String, Long) -> Unit,
+    initialType: String = "سند قبض"
+) {
+    val context = LocalContext.current
+    val settings = context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
+    val voucherDescriptionEnabled = settings.getBoolean("voucher_description", true)
+    val voucherDateEnabled = settings.getBoolean("voucher_show_date", true)
+    val voucherCurrencyEnabled = settings.getBoolean("voucher_show_currency", true)
+    val voucherSidesEnabled = settings.getBoolean("voucher_show_sides", true)
+    val accounts by db.accountingDao().observeAccounts().collectAsState(initial = emptyList())
+    val cashBoxes by db.accountingDao().observeCashBoxes().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    var search by remember { mutableStateOf("") }
+    var selectedAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var showAccountDialog by remember { mutableStateOf(false) }
+    var showCashBoxDialog by remember { mutableStateOf(false) }
+    var type by remember { mutableStateOf(initialType) }
+    var side by remember { mutableStateOf(settings.getString("voucher_default_side", "عليه") ?: "عليه") }
+    var amount by remember { mutableStateOf("") }
+    var cashBox by remember { mutableStateOf(cashBoxes.firstOrNull()?.name.orEmpty()) }
+    var currency by remember {
+        mutableStateOf(settings.getString("default_currency", "YER")?.takeIf { it in getConfiguredCurrencies(context) } ?: "YER")
+    }
+    var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var description by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(cashBoxes) {
+        if (cashBox.isBlank() && cashBoxes.isNotEmpty()) cashBox = cashBoxes.first().name
+    }
+    val matches = accounts.filter { account ->
+        account.name.contains(search.trim(), ignoreCase = true) ||
+            account.phone.contains(search.trim(), ignoreCase = true)
+    }.take(8)
+    val selectedCashBox = cashBoxes.firstOrNull { it.name == cashBox }
+    val cashBoxCurrencyMatches = selectedCashBox != null &&
+        (!voucherCurrencyEnabled || selectedCashBox.currency == currency)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("سند جديد") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (cashBoxes.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = cashBox,
+                        onValueChange = { cashBox = it },
+                        label = { Text("الصندوق") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    TextButton(onClick = { showCashBoxDialog = true }) { Text("＋ إضافة صندوق نقدي") }
+                }
+                if (cashBoxes.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        cashBoxes.take(4).forEach { box ->
+                            FilterChip(
+                                selected = cashBox == box.name,
+                                onClick = {
+                                    cashBox = box.name
+                                    if (!voucherCurrencyEnabled) currency = box.currency
+                                },
+                                label = { Text(box.name) }
+                            )
+                        }
+                    }
+                }
+                if (voucherDateEnabled) {
+                    TextButton(onClick = {
+                        val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
+                        android.app.DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                dateMillis = Calendar.getInstance().apply {
+                                    set(year, month, day, 12, 0, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }.timeInMillis
+                            },
+                            calendar.get(Calendar.YEAR),
+                            calendar.get(Calendar.MONTH),
+                            calendar.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    }) {
+                        Text("التاريخ: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(dateMillis))}")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("سند قبض", "سند صرف").forEach { option ->
+                        FilterChip(
+                            selected = type == option,
+                            onClick = {
+                                type = option
+                            },
+                            label = { Text(option) }
+                        )
+                    }
+                }
+                if (selectedAccount == null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            label = { Text("ابحث عن الحساب بالاسم أو الهاتف") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { showAccountDialog = true }) { Text("＋") }
+                    }
+                    if (matches.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 100.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(matches, key = { it.id }) { account ->
+                                TextButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        selectedAccount = account
+                                        search = account.name
+                                        if (cashBoxes.any { it.name == account.defaultCashBox }) {
+                                            cashBox = account.defaultCashBox
+                                            if (!voucherCurrencyEnabled) {
+                                                currency = cashBoxes.first { it.name == account.defaultCashBox }.currency
+                                            }
+                                        }
+                                        error = null
+                                    }
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(account.name, modifier = Modifier.fillMaxWidth())
+                                        if (account.phone.isNotBlank()) {
+                                            Text(account.phone, modifier = Modifier.fillMaxWidth(), color = Color.Gray)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (search.isNotBlank()) {
+                        Text("لا يوجد حساب مطابق", color = Color.Gray)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(selectedAccount?.name.orEmpty(), modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        TextButton(onClick = {
+                            selectedAccount = null
+                            search = ""
+                        }) { Text("تغيير") }
+                    }
+                }
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it; error = null },
+                    label = { Text("المبلغ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (voucherCurrencyEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        getConfiguredCurrencies(context).forEach { code ->
+                            FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+                        }
+                    }
+                }
+                if (voucherDescriptionEnabled) {
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text("البيان") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (voucherSidesEnabled || side == "عليه") {
+                    Button(
+                        enabled = selectedAccount != null && cashBoxCurrencyMatches && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DebitColor),
+                        onClick = {
+                    val account = selectedAccount
+                    val value = amount.toDoubleOrNull()
+                    if (account == null || value == null || value <= 0) {
+                        error = "اختر حساباً وأدخل مبلغاً صحيحاً"
+                    } else if (!cashBoxCurrencyMatches) {
+                        error = "اختر صندوقاً مسجلاً بالعملة نفسها"
+                    } else {
+                        side = "عليه"
+                        onSave(type, account, value, "عليه", cashBox, selectedCashBox!!.currency, description, dateMillis)
+                    }
+                        }
+                    ) { Text("عليه") }
+                }
+                if (voucherSidesEnabled || side == "له") {
+                    Button(
+                        enabled = selectedAccount != null && cashBoxCurrencyMatches && (amount.toDoubleOrNull() ?: 0.0) > 0,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CreditColor),
+                        onClick = {
+                            val account = selectedAccount
+                            val value = amount.toDoubleOrNull()
+                            if (account == null || value == null || value <= 0) {
+                                error = "اختر حساباً وأدخل مبلغاً صحيحاً"
+                            } else if (!cashBoxCurrencyMatches) {
+                                error = "اختر صندوقاً مسجلاً بالعملة نفسها"
+                            } else {
+                                side = "له"
+                                onSave(type, account, value, "له", cashBox, selectedCashBox!!.currency, description, dateMillis)
+                            }
+                        }
+                    ) { Text("له") }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+
+    if (showAccountDialog) {
+        AccountDialog(onDismiss = { showAccountDialog = false }, defaultType = "عميل") { name, phone, accountType, limit, box, method, timing, opening, notes ->
+            if (LicenseVerifier.requireWriteAccess(context)) {
+                scope.launch {
+                    db.accountingDao().insertAccount(
+                        AccountEntity(
+                            name = name,
+                            phone = phone,
+                            type = accountType,
+                            creditLimit = limit,
+                            defaultCashBox = box,
+                            messageMethod = method,
+                            sendTiming = timing,
+                            openingBalance = opening,
+                            notes = notes
+                        )
+                    )
+                    showAccountDialog = false
+                    search = name
+                }
+            }
+        }
+    }
+
+    if (showCashBoxDialog) {
+        var newBoxName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCashBoxDialog = false },
+            title = { Text("إضافة صندوق نقدي") },
+            text = {
+                OutlinedTextField(
+                    newBoxName,
+                    { newBoxName = it },
+                    label = { Text("اسم الصندوق") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newBoxName.isNotBlank(),
+                    onClick = {
+                        if (LicenseVerifier.requireWriteAccess(context)) scope.launch {
+                            val name = newBoxName.trim()
+                            db.accountingDao().insertCashBox(CashBoxEntity(name = name, currency = currency))
+                            cashBox = name
+                            showCashBoxDialog = false
+                        }
+                    }
+                ) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { showCashBoxDialog = false }) { Text("إلغاء") } }
+        )
+    }
+}
+
+@Composable
+private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>, entries: List<LedgerEntryEntity>, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val baseCurrency = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
+        .getString("base", "YER") ?: "YER"
+    fun balanceFor(type: String): Double {
+        val matchingAccounts = accounts.filter { it.type == type }
+        val names = matchingAccounts.map { it.name }.toSet()
+        return matchingAccounts.sumOf { it.openingBalance } +
+            entries.filter { it.accountName in names && it.currency == baseCurrency }
+                .sumOf { it.debit - it.credit }
+    }
+    val total = when (card.title) {
+        "العملاء" -> balanceFor("عميل")
+        "الموردون" -> balanceFor("مورد")
+        "الموظفون" -> balanceFor("موظف")
+        "الديون" -> entries.filter { it.currency == baseCurrency }.sumOf { it.debit - it.credit }
+        "الصرفيات" -> entries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }.sumOf { it.amount }
+        else -> 0.0
+    }
+    val count = when (card.title) {
+        "العملاء" -> accounts.count { it.type == "عميل" }
+        "الموردون" -> accounts.count { it.type == "مورد" }
+        "الموظفون" -> accounts.count { it.type == "موظف" }
+        "الديون" -> accounts.count { it.openingBalance + entries.filter { entry -> entry.accountName == it.name }.sumOf { entry -> entry.debit - entry.credit } > 0 }
+        "الصرفيات" -> entries.count { it.kind.contains("صرف") || it.kind.contains("مصروف") }
+        else -> entries.size
+    }
+    Card(onClick = onClick, modifier = Modifier.height(90.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Text(card.symbol, color = MeyarGreen); Text("  ${card.title}") }
+            Text(formatNumber(total), color = MeyarGreen, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("$count سجل", color = Color.Gray, fontSize = 11.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountsScreen(
+    db: MeyarDatabase,
+    onBack: () -> Unit,
+    accountType: String? = null,
+    showAllAccounts: Boolean = false,
+    openAddAccount: Boolean = false
+) {
+    val context = LocalContext.current
+    val dao = db.accountingDao()
+    val allAccounts by dao.observeAccounts().collectAsState(initial = emptyList())
+    val allEntries by dao.observeEntries().collectAsState(initial = emptyList())
+    val accounts = allAccounts.filter { account ->
+        when {
+            showAllAccounts -> true
+            accountType == "الديون" -> account.type == "الديون" ||
+                account.openingBalance + allEntries.filter { it.accountName == account.name }.sumOf { it.debit - it.credit } > 0
+            accountType == null -> account.type == "عميل"
+            else -> account.type == accountType
+        }
+    }
+    var showAdd by remember { mutableStateOf(openAddAccount) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
+    var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var search by remember { mutableStateOf("") }
+    var pendingMessage by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val scope = rememberCoroutineScope()
+    val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId }
+
+    if (selectedAccount != null) {
+        AccountDetailsScreen(db, selectedAccount, onBack = { selectedAccountId = null })
+        return
+    }
+    val visibleAccounts = accounts.filter {
+        search.isBlank() || it.name.contains(search.trim(), ignoreCase = true) ||
+            it.phone.contains(search.trim(), ignoreCase = true)
+    }
+
+    val title = when (accountType) {
+        "مورد" -> "الموردون"
+        "موظف" -> "الموظفون"
+        "الديون" -> "الديون"
+        else -> if (showAllAccounts) "دليل الحسابات" else "العملاء"
+    }
+    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }, floatingActionButton = { FloatingActionButton(onClick = { showAdd = true }, containerColor = MeyarGreen) { Text("＋", fontSize = 26.sp) } }) { padding ->
+        if (visibleAccounts.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text(if (search.isBlank()) "لا توجد حسابات بعد" else "لا توجد حسابات مطابقة")
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        label = { Text("ابحث بالاسم أو رقم الهاتف") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+                items(visibleAccounts) { account ->
+                    Card(
+                        onClick = { selectedAccountId = account.id },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(account.name, fontWeight = FontWeight.Bold)
+                            Text("${account.type}  •  ${account.phone}", color = Color.Gray, fontSize = 13.sp)
+                            Text("الرصيد الافتتاحي: ${formatNumber(account.openingBalance)}", color = MeyarGreen)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(
+                                    enabled = account.phone.isNotBlank(),
+                                    onClick = {
+                                        val intent = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:${account.phone}"))
+                                        context.startActivity(intent)
+                                    }
+                                ) { Text("الاتصال") }
+                                TextButton(
+                                    onClick = {
+                                        openAccountMessageComposer(
+                                            context,
+                                            account.phone,
+                                            account.name,
+                                            account.messageMethod
+                                        )
+                                    }
+                                ) { Text("رسالة") }
+                                TextButton(
+                                    onClick = {
+                                        editingAccount = account
+                                        showAdd = true
+                                    }
+                                ) { Text("تعديل") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showAdd) AccountDialog(
+        onDismiss = { showAdd = false; editingAccount = null },
+        defaultType = editingAccount?.type ?: accountType ?: "عميل",
+        existingAccount = editingAccount
+    ) { name, phone, type, limit, box, method, timing, opening, notes ->
+        if (LicenseVerifier.requireWriteAccess(context)) scope.launch {
+            val now = System.currentTimeMillis()
+            val deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context)
+            val oldAccount = editingAccount
+            val account = if (oldAccount == null) {
+                AccountEntity(
+                    name = name,
+                    phone = phone,
+                    type = type,
+                    creditLimit = limit,
+                    defaultCashBox = box,
+                    messageMethod = method,
+                    sendTiming = timing,
+                    openingBalance = opening,
+                    notes = notes,
+                    updatedAt = now,
+                    deviceId = deviceId
+                )
+            } else {
+                oldAccount.copy(
+                    phone = phone,
+                    type = type,
+                    creditLimit = limit,
+                    defaultCashBox = box,
+                    messageMethod = method,
+                    sendTiming = timing,
+                    openingBalance = opening,
+                    notes = notes,
+                    updatedAt = now,
+                    deviceId = deviceId,
+                    operationId = java.util.UUID.randomUUID().toString()
+                )
+            }
+            if (oldAccount == null) dao.insertAccount(account) else dao.upsertAccount(account)
+            showAdd = false
+            editingAccount = null
+            if (phone.isNotBlank()) {
+                when (timing) {
+                    "تلقائي" -> openAccountMessageComposer(context, phone, name, method)
+                    "بعد التأكيد" -> pendingMessage = Triple(phone, name, method)
+                }
+            }
+        }
+    }
+    pendingMessage?.let { (phone, name, method) ->
+        AlertDialog(
+            onDismissRequest = { pendingMessage = null },
+            title = { Text("إرسال رسالة") },
+            text = { Text("تم حفظ الحساب. هل تريد فتح تطبيق $method لإرسال رسالة إلى $name؟") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingMessage = null
+                    openAccountMessageComposer(context, phone, name, method)
+                }) { Text("متابعة") }
+            },
+            dismissButton = { TextButton(onClick = { pendingMessage = null }) { Text("إلغاء") } }
+        )
+    }
+}
+
+private fun openAccountMessageComposer(
+    context: android.content.Context,
+    phone: String,
+    accountName: String,
+    method: String
+) {
+    val message = "مرحباً $accountName، تم تسجيل حسابك في معيار برو."
+    val intent = when (method) {
+        "SMS" -> Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:$phone"))
+            .putExtra("sms_body", message)
+        "واتساب" -> {
+            val digits = phone.filter(Char::isDigit)
+            if (digits.isBlank()) {
+                android.widget.Toast.makeText(context, "أدخل رقم هاتف دولياً لفتح واتساب.", android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
+            Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://wa.me/$digits?text=${android.net.Uri.encode(message)}")
+            )
+        }
+        else -> {
+            android.widget.Toast.makeText(
+                context,
+                "خدمة فوري غير مهيأة على هذا الجهاز؛ لم يتم إرسال أي رسالة.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+    }
+    try {
+        context.startActivity(intent)
+    } catch (error: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(
+            context,
+            "لا يوجد تطبيق مناسب لإرسال الرسالة: ${error.message.orEmpty()}",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
+@Composable
+private fun AccountDialog(
+    onDismiss: () -> Unit,
+    defaultType: String = "عميل",
+    existingAccount: AccountEntity? = null,
+    onSave: (String, String, String, Double, String, String, String, Double, String) -> Unit
+) {
+    var name by remember(existingAccount) { mutableStateOf(existingAccount?.name ?: "") }
+    var phone by remember(existingAccount) { mutableStateOf(existingAccount?.phone ?: "") }
+    var type by remember(existingAccount) { mutableStateOf(existingAccount?.type ?: defaultType) }
+    var limit by remember(existingAccount) { mutableStateOf(existingAccount?.creditLimit?.toString().orEmpty()) }
+    var box by remember(existingAccount) { mutableStateOf(existingAccount?.defaultCashBox ?: "") }
+    var method by remember(existingAccount) { mutableStateOf(existingAccount?.messageMethod ?: "واتساب") }
+    var timing by remember(existingAccount) { mutableStateOf(existingAccount?.sendTiming ?: "بعد التأكيد") }
+    var opening by remember(existingAccount) { mutableStateOf(existingAccount?.openingBalance?.toString().orEmpty()) }
+    var notes by remember(existingAccount) { mutableStateOf(existingAccount?.notes ?: "") }
+    var showExplanation by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existingAccount == null) "إضافة حساب جديد" else "تعديل الحساب") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    OutlinedTextField(
+                        name,
+                        { name = it },
+                        label = { Text("الاسم") },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = existingAccount == null
+                    )
+                    if (existingAccount != null) Text("اسم الحساب مرتبط بالحركات السابقة ولا يمكن تغييره هنا.", color = Color.Gray, fontSize = 12.sp)
+                }
+                item { OutlinedTextField(phone, { phone = it }, label = { Text("رقم التلفون") }, modifier = Modifier.fillMaxWidth()) }
+                item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { listOf("عميل", "مورد", "موظف").forEach { item -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(type == item, { type = item }); Text(item) } } } }
+                item { OutlinedTextField(limit, { limit = it }, label = { Text("سقف المديونية") }, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(box, { box = it }, label = { Text("الصندوق النقدي الافتراضي") }, modifier = Modifier.fillMaxWidth()) }
+                item { Text("طريقة إرسال الرسائل", fontWeight = FontWeight.Bold) }
+                item { Row { listOf("SMS", "واتساب", "فوري").forEach { channel -> FilterChip(selected = method == channel, onClick = { method = channel }, label = { Text(channel) }, modifier = Modifier.padding(horizontal = 2.dp)) } } }
+                item { Text("إرسال الرسائل بعد الحفظ", fontWeight = FontWeight.Bold) }
+                item { Row { listOf("تلقائي", "بعد التأكيد", "لا ترسل").forEach { option -> FilterChip(selected = timing == option, onClick = { timing = option }, label = { Text(option) }, modifier = Modifier.padding(horizontal = 2.dp)) } } }
+                item { OutlinedTextField(opening, { opening = it }, label = { Text("الرصيد الافتتاحي") }, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(notes, { notes = it }, label = { Text("ملاحظة") }, modifier = Modifier.fillMaxWidth()) }
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { showExplanation = true }) { Text("شرح") }
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onSave(name.trim(), phone.trim(), type, limit.toDoubleOrNull() ?: 0.0, box.trim(), method.trim(), timing.trim(), opening.toDoubleOrNull() ?: 0.0, notes.trim())
+                    }
+                ) { Text("حفظ") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    )
+
+    if (showExplanation) {
+        AlertDialog(
+            onDismissRequest = { showExplanation = false },
+            title = { Text("شرح إضافة الحساب") },
+            text = { Text("يسجل الحساب بالرصيد الافتتاحي ويصبح متاحاً في سندات الحركات والفواتير.") },
+            confirmButton = { TextButton(onClick = { showExplanation = false }) { Text("حسناً") } }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val dao = db.accountingDao()
+    val entries by dao.observeEntriesForAccount(account.name).collectAsState(initial = emptyList())
+    val prefs = remember { context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE) }
+    val showAccountStatement = prefs.getBoolean("account_statement", true)
+    val showDate = prefs.getBoolean("voucher_show_date", true)
+    val showCurrency = prefs.getBoolean("voucher_show_currency", true)
+    val showOpeningBalance = prefs.getBoolean("opening_balance", true)
+    val currencies = getConfiguredCurrencies(context)
+    var currencyFilter by remember { mutableStateOf(currencies.first()) }
+    var period by remember { mutableStateOf("الكل") }
+    var showAddMovement by remember { mutableStateOf(false) }
+    val filteredEntries = entries.filter { entry ->
+        entry.currency == currencyFilter && when (period) {
+            "يومي" -> Calendar.getInstance().run {
+                timeInMillis = entry.dateMillis
+                get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR) &&
+                    get(Calendar.DAY_OF_YEAR) == Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+            }
+            "شهري" -> Calendar.getInstance().run {
+                timeInMillis = entry.dateMillis
+                val now = Calendar.getInstance()
+                get(Calendar.YEAR) == now.get(Calendar.YEAR) && get(Calendar.MONTH) == now.get(Calendar.MONTH)
+            }
+            else -> true
+        }
+    }
+    val baseCurrency = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
+        .getString("base", "YER") ?: "YER"
+    val balance = (if (showOpeningBalance && currencyFilter == baseCurrency) account.openingBalance else 0.0) +
+        entries.filter { it.currency == currencyFilter }.sumOf { it.debit - it.credit }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(account.name) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("→") } },
+                actions = { TextButton(onClick = { showAddMovement = true }) { Text("＋") } }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showAddMovement = true }, containerColor = MeyarGreen) { Text("＋") }
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("${account.type} • ${account.phone}", color = Color.Gray)
+                        Text("الرصيد الحالي: ${formatNumber(balance)}", color = if (balance >= 0) CreditColor else DebitColor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        if (account.notes.isNotBlank()) Text(account.notes, color = Color.Gray)
+                        if (showAccountStatement) Text("عدد العمليات: ${filteredEntries.size}", color = Color.Gray)
+                    }
+                }
+            }
+            if (showAccountStatement) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (showCurrency) currencies.forEach { code ->
+                            FilterChip(selected = currencyFilter == code, onClick = { currencyFilter = code }, label = { Text(code) })
+                        }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("يومي", "شهري", "الكل").forEach { option ->
+                            FilterChip(selected = period == option, onClick = { period = option }, label = { Text(option) })
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("العمليات", fontWeight = FontWeight.Bold)
+                    Button(onClick = { showAddMovement = true }) { Text("إضافة مديونية") }
+                }
+            }
+            if (showAccountStatement) {
+                if (filteredEntries.isEmpty()) {
+                    item { Text("لا توجد عمليات لهذا الحساب", Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center, color = Color.Gray) }
+                } else {
+                    items(filteredEntries) { entry ->
+                        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(entry.kind, fontWeight = FontWeight.Bold)
+                                    Text(if (entry.debit > 0) "عليه" else "له", color = if (entry.debit > 0) DebitColor else CreditColor)
+                                }
+                                Text("${formatNumber(entry.amount)}${if (showCurrency) " ${entry.currency}" else ""}", fontWeight = FontWeight.Bold)
+                                if (showDate) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.dateMillis)), color = Color.Gray, fontSize = 12.sp)
+                                if (entry.description.isNotBlank()) Text(entry.description, color = Color.Gray)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item { Text("عرض الحركات مخفي من إعدادات الحسابات.", color = Color.Gray) }
+            }
+        }
+    }
+
+    if (showAddMovement) {
+        var amount by remember { mutableStateOf("") }
+        var description by remember { mutableStateOf("") }
+        var currency by remember { mutableStateOf(getConfiguredCurrencies(context).first()) }
+        var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+        var error by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val showDateField = prefs.getBoolean("voucher_show_date", true)
+        val showCurrencyField = prefs.getBoolean("voucher_show_currency", true)
+        val showSideButtons = prefs.getBoolean("voucher_show_sides", true)
+
+        AlertDialog(
+            onDismissRequest = { showAddMovement = false },
+            title = { Text("إضافة مديونية") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(amount, { amount = it; error = null }, label = { Text("المبلغ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    if (showCurrencyField) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            getConfiguredCurrencies(context).forEach { code ->
+                                FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+                            }
+                        }
+                    }
+                    if (showDateField) {
+                        TextButton(onClick = {
+                            val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
+                            android.app.DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    dateMillis = Calendar.getInstance().apply {
+                                        set(year, month, day, 12, 0, 0)
+                                        set(Calendar.MILLISECOND, 0)
+                                    }.timeInMillis
+                                },
+                                calendar.get(Calendar.YEAR),
+                                calendar.get(Calendar.MONTH),
+                                calendar.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        }) {
+                            Text("التاريخ: ${java.text.DateFormat.getDateInstance().format(java.util.Date(dateMillis))}")
+                        }
+                    }
+                    OutlinedTextField(description, { description = it }, label = { Text("البيان") }, modifier = Modifier.fillMaxWidth())
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (showSideButtons || prefs.getString("voucher_default_side", "عليه") == "عليه") {
+                        Button(
+                            enabled = (amount.toDoubleOrNull() ?: 0.0) > 0,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DebitColor),
+                            onClick = {
+                                val value = amount.toDoubleOrNull()
+                                if (value == null || value <= 0) {
+                                    error = "أدخل مبلغاً صحيحاً"
+                                } else if (LicenseVerifier.requireWriteAccess(context)) {
+                                    scope.launch {
+                                        dao.insertEntry(LedgerEntryEntity(
+                                            kind = "مديونية",
+                                            accountName = account.name,
+                                            cashBoxName = account.defaultCashBox,
+                                            amount = value,
+                                            currency = if (showCurrencyField) currency else getConfiguredCurrencies(context).first(),
+                                            description = description.trim(),
+                                            debit = value,
+                                            dateMillis = dateMillis,
+                                            deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context)
+                                        ))
+                                        showAddMovement = false
+                                    }
+                                }
+                            }
+                        ) { Text("عليه") }
+                    }
+                    if (showSideButtons || prefs.getString("voucher_default_side", "عليه") == "له") {
+                        Button(
+                            enabled = (amount.toDoubleOrNull() ?: 0.0) > 0,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CreditColor),
+                            onClick = {
+                                val value = amount.toDoubleOrNull()
+                                if (value == null || value <= 0) {
+                                    error = "أدخل مبلغاً صحيحاً"
+                                } else if (LicenseVerifier.requireWriteAccess(context)) {
+                                    scope.launch {
+                                        dao.insertEntry(LedgerEntryEntity(
+                                            kind = "مديونية",
+                                            accountName = account.name,
+                                            cashBoxName = account.defaultCashBox,
+                                            amount = value,
+                                            currency = if (showCurrencyField) currency else getConfiguredCurrencies(context).first(),
+                                            description = description.trim(),
+                                            credit = value,
+                                            dateMillis = dateMillis,
+                                            deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context)
+                                        ))
+                                        showAddMovement = false
+                                    }
+                                }
+                            }
+                        ) { Text("له") }
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAddMovement = false }) { Text("إلغاء") } }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoucherScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val dao = db.accountingDao()
+    val scope = rememberCoroutineScope()
+    VoucherDialog(
+        db = db,
+        onDismiss = onBack,
+        initialType = type,
+        onSave = { voucherType, account, amount, side, cashBox, currency, description, dateMillis ->
+            if (LicenseVerifier.requireWriteAccess(context)) {
+                scope.launch {
+                    dao.insertEntry(
+                        LedgerEntryEntity(
+                            kind = voucherType,
+                            accountName = account.name,
+                            cashBoxName = cashBox.ifBlank { account.defaultCashBox },
+                            amount = amount,
+                            currency = currency.ifBlank { getConfiguredCurrencies(context).first() },
+                            description = description,
+                            debit = if (side == "عليه") amount else 0.0,
+                            credit = if (side == "له") amount else 0.0,
+                            dateMillis = dateMillis,
+                            deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context),
+                            operationId = java.util.UUID.randomUUID().toString()
+                        )
+                    )
+                    onBack()
+                }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dao = db.accountingDao()
+    var source by remember { mutableStateOf("") }
+    var destination by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf(getConfiguredCurrencies(context).first()) }
+    var rate by remember { mutableStateOf("1") }
+    var description by remember { mutableStateOf("") }
+    val isExchange = type == "صرف عملات"
+    Scaffold(topBar = { TopAppBar(title = { Text(if (isExchange) "صرف عملات" else "حوالة جديدة") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { OutlinedTextField(source, { source = it }, label = { Text("من حساب أو صندوق") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(destination, { destination = it }, label = { Text("إلى حساب أو صندوق") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(amount, { amount = it }, label = { Text("المبلغ") }, modifier = Modifier.fillMaxWidth()) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            getConfiguredCurrencies(context).forEach { code ->
+                FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+            }
+        } }
+        if (isExchange) item { OutlinedTextField(rate, { rate = it }, label = { Text("سعر الصرف") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(description, { description = it }, label = { Text("البيان") }, modifier = Modifier.fillMaxWidth()) }
+        item { TextButton(onClick = { val value = amount.toDoubleOrNull() ?: 0.0; val exchangeRate = rate.toDoubleOrNull() ?: 0.0; if (source.isNotBlank() && destination.isNotBlank() && value > 0 && (!isExchange || exchangeRate > 0) && LicenseVerifier.requireWriteAccess(context)) scope.launch { dao.insertEntry(LedgerEntryEntity(kind = if (isExchange) "صرف عملات" else "حوالة", accountName = source.trim(), counterpartyName = destination.trim(), amount = value, currency = currency.trim(), exchangeRate = exchangeRate, description = description.trim(), debit = value, credit = value, deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context))); amount = ""; description = "" } }, modifier = Modifier.fillMaxWidth()) { Text(if (isExchange) "حفظ عملية الصرف" else "حفظ الحوالة") } }
+    } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dao = db.accountingDao()
+    var debitAccount by remember { mutableStateOf("") }
+    var creditAccount by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf(getConfiguredCurrencies(context).first()) }
+    var description by remember { mutableStateOf("") }
+    Scaffold(topBar = { TopAppBar(title = { Text("القيود اليومية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("قيد مزدوج: مدين = دائن", color = MeyarGreen, fontWeight = FontWeight.Bold) }
+        item { OutlinedTextField(debitAccount, { debitAccount = it }, label = { Text("الحساب المدين") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(creditAccount, { creditAccount = it }, label = { Text("الحساب الدائن") }, modifier = Modifier.fillMaxWidth()) }
+        item { OutlinedTextField(amount, { amount = it }, label = { Text("المبلغ") }, modifier = Modifier.fillMaxWidth()) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            getConfiguredCurrencies(context).forEach { code ->
+                FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+            }
+        } }
+        item { OutlinedTextField(description, { description = it }, label = { Text("البيان") }, modifier = Modifier.fillMaxWidth()) }
+        item { TextButton(onClick = { val value = amount.toDoubleOrNull() ?: 0.0; if (debitAccount.isNotBlank() && creditAccount.isNotBlank() && value > 0 && LicenseVerifier.requireWriteAccess(context)) scope.launch { val headerIdPlaceholder = JournalHeaderEntity(description = description.trim()); val lines = listOf(JournalLineEntity(journalId = 0, accountName = debitAccount.trim(), side = "مدين", amount = value, currency = currency.trim()), JournalLineEntity(journalId = 0, accountName = creditAccount.trim(), side = "دائن", amount = value, currency = currency.trim())); dao.insertJournal(headerIdPlaceholder, lines); debitAccount = ""; creditAccount = ""; amount = ""; description = "" } }, modifier = Modifier.fillMaxWidth()) { Text("حفظ القيد") } }
+    } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MovementScreen(db: MeyarDatabase, onBack: () -> Unit) {
+    val entries by db.accountingDao().observeEntries().collectAsState(initial = emptyList())
+    var filter by remember { mutableStateOf("تفصيلي") }
+    val now = remember { System.currentTimeMillis() }
+    val start = Calendar.getInstance().apply {
+        timeInMillis = now
+        when (filter) {
+            "يومي" -> {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            "شهري" -> {
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            "سنوي" -> {
+                set(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        }
+    }.timeInMillis
+    val filteredEntries = if (filter in setOf("يومي", "شهري", "سنوي")) {
+        entries.filter { it.dateMillis >= start && it.dateMillis <= now }
+    } else entries
+    Scaffold(topBar = { TopAppBar(title = { Text("الحركة اليومية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("يومي", "شهري", "سنوي", "تفصيلي", "إجمالي").forEach { FilterChip(selected = filter == it, onClick = { filter = it }, label = { Text(it) }) } } }
+        if (filter == "إجمالي") {
+            item {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("إجمالي العمليات: ${entries.size}", fontWeight = FontWeight.Bold)
+                        Text("إجمالي المدين: ${formatNumber(entries.sumOf { it.debit })}")
+                        Text("إجمالي الدائن: ${formatNumber(entries.sumOf { it.credit })}")
+                    }
+                }
+            }
+        }
+        if (filteredEntries.isEmpty()) item { Text("لا توجد حركة مسجلة في هذه الفترة", Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center, color = Color.Gray) }
+        items(filteredEntries) { entry -> EntryCard(entry) }
+    } }
+}
+
+private data class QuickSearchHit(val category: String, val title: String, val detail: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickSearchScreen(db: MeyarDatabase, onBack: () -> Unit) {
+    val dao = db.accountingDao()
+    val accounts by dao.observeAccounts().collectAsState(initial = emptyList())
+    val entries by dao.observeEntries().collectAsState(initial = emptyList())
+    val items by dao.observeItems().collectAsState(initial = emptyList())
+    val invoices by dao.observeInvoices().collectAsState(initial = emptyList())
+    val cashBoxes by dao.observeCashBoxes().collectAsState(initial = emptyList())
+    var query by remember { mutableStateOf("") }
+    val term = query.trim()
+    val hits = if (term.isBlank()) emptyList() else buildList {
+        accounts.filter { it.name.contains(term, true) || it.phone.contains(term, true) }
+            .forEach { add(QuickSearchHit("حساب", it.name, "${it.type} • ${it.phone}")) }
+        entries.filter {
+            it.accountName.contains(term, true) || it.counterpartyName.contains(term, true) ||
+                it.cashBoxName.contains(term, true) || it.description.contains(term, true) ||
+                it.kind.contains(term, true)
+        }.forEach {
+            add(QuickSearchHit("حركة", it.accountName.ifBlank { it.kind }, "${formatNumber(it.amount)} ${it.currency} • ${it.description}"))
+        }
+        items.filter { it.name.contains(term, true) || it.barcode.contains(term, true) }
+            .forEach { add(QuickSearchHit("صنف", it.name, "باركود: ${it.barcode.ifBlank { "غير محدد" }} • مفرق ${formatNumber(it.retailPrice)}")) }
+        invoices.filter { it.partyName.contains(term, true) || it.type.contains(term, true) }
+            .forEach { add(QuickSearchHit("فاتورة", it.partyName.ifBlank { it.type }, "${it.type} • الإجمالي ${formatNumber(it.total)}")) }
+        cashBoxes.filter { it.name.contains(term, true) || it.currency.contains(term, true) }
+            .forEach { add(QuickSearchHit("صندوق", it.name, "${it.currency} • رصيد افتتاحي ${formatNumber(it.openingBalance)}")) }
+    }.take(50)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("البحث السريع") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("ابحث عن حساب أو حركة أو صنف أو فاتورة") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (term.isBlank()) {
+                item { Text("ابدأ بكتابة اسم أو رقم للبحث في بياناتك.", color = Color.Gray) }
+            } else if (hits.isEmpty()) {
+                item { Text("لا توجد نتائج مطابقة.", Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center, color = Color.Gray) }
+            } else {
+                item { Text("النتائج: ${hits.size}", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+                items(hits) { hit ->
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(hit.category, color = MeyarGreen, fontSize = 12.sp)
+                            Text(hit.title, fontWeight = FontWeight.Bold)
+                            if (hit.detail.isNotBlank()) Text(hit.detail, color = Color.Gray, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StatementScreen(db: MeyarDatabase, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val dao = db.accountingDao()
+    var accountName by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf(getConfiguredCurrencies(context).first()) }
+    val entries by (if (accountName.isBlank()) dao.observeEntries() else dao.observeEntriesForAccount(accountName)).collectAsState(initial = emptyList())
+    Scaffold(topBar = { TopAppBar(title = { Text("كشف الحساب") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { OutlinedTextField(accountName, { accountName = it }, label = { Text("اسم الحساب") }, modifier = Modifier.fillMaxWidth()) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            getConfiguredCurrencies(context).forEach { code ->
+                FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+            }
+        } }
+        item { Text("الرصيد السابق: ${formatNumber(entries.filter { it.currency == currency }.sumOf { it.debit - it.credit })}", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+        item {
+            Row {
+                TextButton(onClick = {
+                    val matchingEntries = entries.filter { it.currency == currency }
+                    printHtmlDocument(
+                        context,
+                        "كشف حساب ${accountName.ifBlank { "عام" }}",
+                        documentHtml(
+                            "كشف الحساب",
+                            listOf("الحساب" to accountName.ifBlank { "جميع الحسابات" }, "العملة" to currency) +
+                                matchingEntries.map { entry ->
+                                    "${entry.kind} - ${entry.accountName}" to
+                                        "${formatNumber(entry.amount)} ${entry.currency} — ${entry.description}"
+                                } +
+                                listOf(
+                                    "الرصيد" to formatNumber(matchingEntries.sumOf { it.debit - it.credit })
+                                )
+                        )
+                    )
+                }) { Text("طباعة / PDF") }
+                TextButton(onClick = {
+                    val matchingEntries = entries.filter { it.currency == currency }
+                    val lines = matchingEntries.joinToString("\n") {
+                        "${it.kind} - ${it.accountName}: ${formatNumber(it.amount)} ${it.currency}"
+                    }
+                    shareText(
+                        context,
+                        "كشف حساب",
+                        "كشف حساب ${accountName.ifBlank { "عام" }}\n$lines\nالرصيد: ${formatNumber(matchingEntries.sumOf { it.debit - it.credit })}"
+                    )
+                }) { Text("مشاركة") }
+            }
+        }
+        items(entries.filter { it.currency == currency }) { EntryCard(it) }
+    } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CashBoxesScreen(db: MeyarDatabase, onBack: () -> Unit, openAddCashBox: Boolean = false) {
+    val context = LocalContext.current
+    val dao = db.accountingDao()
+    val boxes by dao.observeCashBoxes().collectAsState(initial = emptyList())
+    val entries by dao.observeEntries().collectAsState(initial = emptyList())
+    var showAdd by remember { mutableStateOf(openAddCashBox) }
+    var name by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf(getConfiguredCurrencies(context).first()) }
+    var opening by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Scaffold(topBar = { TopAppBar(title = { Text("صناديق النقدية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }, floatingActionButton = { FloatingActionButton(onClick = { showAdd = true }, containerColor = MeyarGreen) { Text("＋", fontSize = 26.sp) } }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (boxes.isEmpty()) item { Text("لا توجد صناديق بعد", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color.Gray) }
+        items(boxes) { box ->
+            val boxEntries = entries.filter { it.cashBoxName == box.name && it.currency == box.currency }
+            val balance = box.openingBalance + boxEntries.sumOf { it.debit - it.credit }
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(box.name, fontWeight = FontWeight.Bold)
+                    Text("${box.currency} • الرصيد الحالي ${formatNumber(balance)}", color = MeyarGreen)
+                    Text("عدد العمليات: ${boxEntries.size}", color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        }
+    } }
+    if (showAdd) AlertDialog(
+        onDismissRequest = { showAdd = false },
+        title = { Text("إضافة صندوق") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("اسم الصندوق") })
+                Text("العملة")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    getConfiguredCurrencies(context).forEach { code ->
+                        FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
+                    }
+                }
+                OutlinedTextField(opening, { opening = it }, label = { Text("الرصيد الافتتاحي") })
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    if (LicenseVerifier.requireWriteAccess(context)) scope.launch {
+                        dao.insertCashBox(
+                            CashBoxEntity(
+                                name = name.trim(),
+                                currency = currency.trim(),
+                                openingBalance = opening.toDoubleOrNull() ?: 0.0
+                            )
+                        )
+                        showAdd = false
+                        name = ""
+                        currency = getConfiguredCurrencies(context).first()
+                        opening = ""
+                    }
+                }
+            ) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(onClick = { showAdd = false }) { Text("إلغاء") } }
+    )
+}
+
+@Composable
+private fun EntryCard(entry: LedgerEntryEntity) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(entry.kind, fontWeight = FontWeight.Bold)
+            if (entry.accountName.isNotBlank()) Text(entry.accountName)
+            if (entry.counterpartyName.isNotBlank()) Text("إلى: ${entry.counterpartyName}", color = Color.Gray)
+            Text("${formatNumber(entry.amount)} ${entry.currency}", color = MeyarGreen, fontWeight = FontWeight.Bold)
+            if (entry.description.isNotBlank()) Text(entry.description, color = Color.Gray, fontSize = 12.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WelcomeScreen(onEnter: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Image(painterResource(R.drawable.ic_meyar_logo), contentDescription = "شعار معيار برو", modifier = Modifier.size(112.dp))
+        Spacer(Modifier.height(18.dp))
+        Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 28.sp, color = MeyarGreen)
+        Text("MEYAR PRO", color = Color.Gray)
+        Spacer(Modifier.height(12.dp))
+        Text("تطوير ${DeveloperContact.NAME}", textAlign = TextAlign.Center)
+        Text(DeveloperContact.PHONE, color = Color.Gray)
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onEnter, modifier = Modifier.fillMaxWidth()) { Text("دخول التطبيق") }
+        Text("تسجيل دخول محلي إلى التطبيق على هذا الجهاز.", Modifier.padding(top = 10.dp), color = Color.Gray, fontSize = 12.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContactScreen(onBack: () -> Unit, suggestions: Boolean = false) {
+    val context = LocalContext.current
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(if (suggestions) "المقترحات" else "تواصل معنا") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxWidth().padding(padding).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("المطور: ${DeveloperContact.NAME}", fontWeight = FontWeight.Bold)
+            Text("رقم التواصل: ${DeveloperContact.PHONE}")
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    context.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:${DeveloperContact.PHONE}")))
+                }
+            ) { Text("اتصال") }
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/${DeveloperContact.PHONE}"))
+                    context.startActivity(intent)
+                }
+            ) { Text("واتساب") }
+            if (suggestions) {
+                TextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:${DeveloperContact.PHONE}"))
+                        context.startActivity(intent)
+                    }
+                ) { Text("إرسال مقترح برسالة") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PolicyScreen(title: String, onBack: () -> Unit) {
+    val paragraphs = if (title == "سياسة الخصوصية") {
+        listOf(
+            "تُحفظ الحسابات والحركات والفواتير محلياً على جهازك باستخدام قاعدة بيانات التطبيق.",
+            "تُرسل البيانات إلى Supabase فقط عند إعداد الخدمة وتسجيل الدخول والموافقة على المزامنة. الجلسة السحابية تحفظ مشفرة على الجهاز.",
+            "يمكن أن تتضمن النسخ الاحتياطية جميع بيانات قاعدة البيانات. احفظها في مكان آمن ولا تشاركها مع غير المصرح لهم.",
+            "يمكن فتح الاتصال أو الواتساب للمطور يدوياً؛ التطبيق لا يرسل رسائل تلقائياً من دون إجراء المستخدم.",
+            "للاستفسارات حول البيانات تواصل مع ${DeveloperContact.NAME} على ${DeveloperContact.PHONE}."
+        )
+    } else {
+        listOf(
+            "استخدم التطبيق لإدارة حساباتك وسجلاتك التي تملك صلاحية التعامل معها.",
+            "أنت مسؤول عن دقة البيانات المدخلة وحفظ نسخ احتياطية آمنة والتحقق من صحة السجلات المحاسبية.",
+            "المزامنة والنسخ السحابي يعتمدان على تهيئة الخدمة والاتصال والصلاحيات. لا تعتبر نسخة غير مكتملة نسخة احتياطية سليمة.",
+            "لا تشارك كلمة المرور أو ملفات النسخ الاحتياطي. عند تفعيل الخادم المحلي، شغله فقط على شبكة موثوقة وبمصادقة.",
+            "هذه الشروط والخصوصية معلومات تعريفية داخل التطبيق وليست استشارة قانونية أو ضريبية."
+        )
+    }
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(paragraphs) { paragraph ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Text(paragraph, Modifier.padding(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SimpleScreen(title: String, db: MeyarDatabase, onBack: () -> Unit) {
+    val entries by db.accountingDao().observeEntries().collectAsState(initial = emptyList())
+    val invoices by db.accountingDao().observeInvoices().collectAsState(initial = emptyList())
+    val filteredEntries = when (title) {
+        "الديون" -> entries.filter { it.kind.contains("مدين") || it.kind.contains("دين") || it.debit > 0 }
+        "الصرفيات" -> entries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }
+        else -> entries
+    }
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("ملخص $title", fontWeight = FontWeight.Bold, color = MeyarGreen)
+                        Text(
+                            if (title == "تقارير" || title == "تقارير الربح") {
+                                "إجمالي الفواتير: ${formatNumber(invoices.sumOf { it.total })}"
+                            } else {
+                                "عدد الحركات المرتبط: ${filteredEntries.size}"
+                            }
+                        )
+                    }
+                }
+            }
+            if (filteredEntries.isEmpty() && title != "تقارير") {
+                item { Text("لا توجد بيانات مسجلة بعد", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color.Gray) }
+            } else {
+                items(filteredEntries.take(50)) { EntryCard(it) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE) }
+    var accountStatement by remember { mutableStateOf(prefs.getBoolean("account_statement", true)) }
+    var openingBalance by remember { mutableStateOf(prefs.getBoolean("opening_balance", true)) }
+    var voucherDescription by remember { mutableStateOf(prefs.getBoolean("voucher_description", true)) }
+    var invoiceDiscount by remember { mutableStateOf(prefs.getBoolean("invoice_discount", true)) }
+    var invoiceTax by remember { mutableStateOf(prefs.getBoolean("invoice_tax", true)) }
+    var printHeader by remember { mutableStateOf(prefs.getBoolean("print_header", true)) }
+    var voucherDate by remember { mutableStateOf(prefs.getBoolean("voucher_show_date", true)) }
+    var voucherCurrency by remember { mutableStateOf(prefs.getBoolean("voucher_show_currency", true)) }
+    var voucherSides by remember { mutableStateOf(prefs.getBoolean("voucher_show_sides", true)) }
+    var defaultSide by remember { mutableStateOf(prefs.getString("voucher_default_side", "عليه") ?: "عليه") }
+
+    fun saveSetting(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("الإعدادات") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item { Text("إعدادات الحسابات", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("كشف مديونية الحساب", Modifier.weight(1f))
+                    Switch(checked = accountStatement, onCheckedChange = { accountStatement = it; saveSetting("account_statement", it) })
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("عرض الرصيد الافتتاحي", Modifier.weight(1f))
+                    Switch(checked = openingBalance, onCheckedChange = { openingBalance = it; saveSetting("opening_balance", it) })
+                }
+            }
+            item { Text("إعدادات السندات والفواتير", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("حقل البيان في السند", Modifier.weight(1f))
+                    Switch(checked = voucherDescription, onCheckedChange = { voucherDescription = it; saveSetting("voucher_description", it) })
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("إظهار التاريخ في السندات والحركات", Modifier.weight(1f))
+                    Switch(checked = voucherDate, onCheckedChange = { voucherDate = it; saveSetting("voucher_show_date", it) })
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("اختيار العملة في السندات والحركات", Modifier.weight(1f))
+                    Switch(checked = voucherCurrency, onCheckedChange = { voucherCurrency = it; saveSetting("voucher_show_currency", it) })
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("إظهار زري عليه وله", Modifier.weight(1f))
+                    Switch(checked = voucherSides, onCheckedChange = { voucherSides = it; saveSetting("voucher_show_sides", it) })
+                }
+            }
+            item { Text("العملية الافتراضية عند إخفاء الزرين", fontWeight = FontWeight.Bold) }
+            item {
+                Row {
+                    listOf("عليه", "له").forEach { side ->
+                        FilterChip(
+                            selected = defaultSide == side,
+                            onClick = {
+                                defaultSide = side
+                                prefs.edit().putString("voucher_default_side", side).apply()
+                            },
+                            label = { Text(side) },
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("الخصم في الفاتورة", Modifier.weight(1f))
+                    Switch(checked = invoiceDiscount, onCheckedChange = { invoiceDiscount = it; saveSetting("invoice_discount", it) })
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("الضريبة في الفاتورة", Modifier.weight(1f))
+                    Switch(checked = invoiceTax, onCheckedChange = { invoiceTax = it; saveSetting("invoice_tax", it) })
+                }
+            }
+            item { Text("إعدادات الطباعة", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("عرض ترويسة المستند", Modifier.weight(1f))
+                    Switch(checked = printHeader, onCheckedChange = { printHeader = it; saveSetting("print_header", it) })
+                }
+            }
+            item { Text("إعدادات وأدوات إضافية", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("العملات", "النسخ الاحتياطي", "البيانات الشخصية", "تصميم المستندات والمعاينة", "خادم الويب المحلي")
+                        .forEach { destination ->
+                            TextButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { onNavigate(destination) }
+                            ) { Text(destination, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start) }
+                        }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PersonalDataScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("meyar_personal", android.content.Context.MODE_PRIVATE) }
+    var country by remember { mutableStateOf(prefs.getString("country", "اليمن") ?: "اليمن") }
+    var phone by remember { mutableStateOf(prefs.getString("phone", "") ?: "") }
+    var headerFont by remember { mutableStateOf(prefs.getString("header_font", "Sans") ?: "Sans") }
+    var logoSize by remember { mutableStateOf(prefs.getString("logo_size", "متوسط") ?: "متوسط") }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("البيانات الشخصية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { OutlinedTextField(country, { country = it }, label = { Text("الدولة") }, modifier = Modifier.fillMaxWidth()) }
+            item { OutlinedTextField(phone, { phone = it }, label = { Text("أرقام التواصل") }, modifier = Modifier.fillMaxWidth()) }
+            item { Text("حجم الشعار عند الطباعة", fontWeight = FontWeight.Bold) }
+            item { Row { listOf("صغير", "متوسط", "كبير").forEach { option -> FilterChip(selected = logoSize == option, onClick = { logoSize = option }, label = { Text(option) }, modifier = Modifier.padding(horizontal = 2.dp)) } } }
+            item { Text("نوع خط رأس الصفحة", fontWeight = FontWeight.Bold) }
+            item { Row { listOf("Sans", "Serif", "Monospace").forEach { option -> FilterChip(selected = headerFont == option, onClick = { headerFont = option }, label = { Text(option) }, modifier = Modifier.padding(horizontal = 2.dp)) } } }
+            item {
+                TextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        prefs.edit()
+                            .putString("country", country.trim())
+                            .putString("phone", phone.trim())
+                            .putString("header_font", headerFont)
+                            .putString("logo_size", logoSize)
+                            .apply()
+                    }
+                ) { Text("حفظ") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CurrenciesScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE) }
+    var baseCurrency by remember { mutableStateOf(prefs.getString("base", "YER") ?: "YER") }
+    var currencies by remember { mutableStateOf(getConfiguredCurrencies(context)) }
+    var newCurrency by remember { mutableStateOf("") }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("العملات") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text("العملة الأساسية", fontWeight = FontWeight.Bold) }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(newCurrency, { newCurrency = it.uppercase() }, label = { Text("أضف عملة") }, modifier = Modifier.weight(1f))
+                    TextButton(
+                        enabled = newCurrency.isNotBlank(),
+                        onClick = {
+                            val code = newCurrency.trim()
+                            currencies = (currencies + code).distinct()
+                            prefs.edit().putStringSet("list", currencies.toSet()).apply()
+                            newCurrency = ""
+                        }
+                    ) { Text("إضافة") }
+                }
+            }
+            items(currencies) { currency ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (baseCurrency == currency) Color(0xFFEFF8F5) else Color.White)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = baseCurrency == currency, onClick = {
+                            baseCurrency = currency
+                            prefs.edit().putString("base", currency).apply()
+                            context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("default_currency", currency).apply()
+                        })
+                        TextButton(onClick = {
+                            baseCurrency = currency
+                            prefs.edit().putString("base", currency).apply()
+                            context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("default_currency", currency).apply()
+                        }) { Text("العملة الأساسية") }
+                        Text(currency, Modifier.weight(1f), fontWeight = if (baseCurrency == currency) FontWeight.Bold else FontWeight.Normal)
+                        if (currency !in setOf("YER", "USD", "SAR")) {
+                            TextButton(onClick = {
+                                currencies = currencies - currency
+                                prefs.edit().putStringSet("list", currencies.toSet()).apply()
+                                if (baseCurrency == currency) {
+                                    baseCurrency = currencies.firstOrNull() ?: "YER"
+                                    prefs.edit().putString("base", baseCurrency).apply()
+                                }
+                            }) { Text("حذف") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun getConfiguredCurrencies(context: android.content.Context): List<String> {
+    val prefs = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
+    val values = prefs.getStringSet("list", null)?.toList().orEmpty()
+    val base = prefs.getString("base", "YER") ?: "YER"
+    return (listOf(base, "YER", "USD", "SAR") + values).distinct()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocalWebServerScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("meyar_local_server", android.content.Context.MODE_PRIVATE) }
+    var enabled by remember { mutableStateOf(LocalWebServer.isRunning()) }
+    var portText by remember { mutableStateOf(prefs.getString("port", "8080") ?: "8080") }
+    var requireAuth by remember { mutableStateOf(prefs.getBoolean("auth", true)) }
+    var username by remember { mutableStateOf(prefs.getString("username", "admin") ?: "admin") }
+    var password by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf(if (enabled) "الخادم يعمل" else "الخادم متوقف") }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("خادم الويب المحلي (الكمبيوتر)") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("تشغيل الخادم", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Switch(checked = enabled, onCheckedChange = { checked ->
+                        val port = portText.toIntOrNull() ?: 8080
+                        try {
+                            if (checked) {
+                                if (requireAuth && password.isBlank()) {
+                                    message = "أدخل كلمة مرور للمصادقة قبل تشغيل الخادم"
+                                } else {
+                                    LocalWebServer.start(context, port, requireAuth, username.trim(), password)
+                                    prefs.edit()
+                                        .putString("port", port.toString())
+                                        .putBoolean("auth", requireAuth)
+                                        .putString("username", username.trim())
+                                        .remove("password")
+                                        .apply()
+                                    enabled = true
+                                    message = "الخادم يعمل على المنفذ $port"
+                                }
+                            } else {
+                                LocalWebServer.stop()
+                                enabled = false
+                                message = "الخادم متوقف"
+                            }
+                        } catch (error: Exception) {
+                            enabled = false
+                            message = error.message ?: "تعذر تشغيل الخادم"
+                        }
+                    })
+                }
+            }
+            item { Text("حالة الخادم: $message", color = MeyarGreen, fontWeight = FontWeight.Bold) }
+            item { OutlinedTextField(portText, { portText = it }, label = { Text("المنفذ") }, modifier = Modifier.fillMaxWidth()) }
+            item {
+                val address = if (enabled) LocalWebServer.localAddress(context) else "غير متصل"
+                val port = LocalWebServer.portOrNull() ?: portText
+                OutlinedTextField("$address:$port", {}, label = { Text("عنوان الخادم") }, readOnly = true, modifier = Modifier.fillMaxWidth())
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("إعدادات المصادقة", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Switch(checked = requireAuth, onCheckedChange = { requireAuth = it })
+                }
+            }
+            item { OutlinedTextField(username, { username = it }, label = { Text("اسم مستخدم الويب") }, modifier = Modifier.fillMaxWidth(), enabled = requireAuth) }
+            item { OutlinedTextField(password, { password = it }, label = { Text("كلمة المرور") }, modifier = Modifier.fillMaxWidth(), enabled = requireAuth) }
+            item { Text("الوضع: قراءة فقط وطباعة آمنة", color = Color.Gray) }
+            item { Text("تنبيه: اتصال الخادم المحلي غير مشفر؛ استخدم شبكة موثوقة وكلمة مرور مخصصة.", color = DebitColor) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DocumentDesignScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("meyar_document", android.content.Context.MODE_PRIVATE) }
+    var documentType by remember { mutableStateOf(prefs.getString("document_type", "فاتورة") ?: "فاتورة") }
+    var template by remember { mutableStateOf(prefs.getString("template", "كلاسيكي") ?: "كلاسيكي") }
+
+    fun saveTemplate() {
+        prefs.edit().putString("document_type", documentType).putString("template", template).apply()
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("تصميم المستندات والمعاينة") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text("نوع المستند", fontWeight = FontWeight.Bold) }
+            item {
+                LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().height(116.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("سند", "حوالة", "إشعار", "فاتورة", "عرض / طلب", "مستند آخر")) { type ->
+                        FilterChip(selected = documentType == type, onClick = { documentType = type }, label = { Text(type) })
+                    }
+                }
+            }
+            item { Text("القالب", fontWeight = FontWeight.Bold) }
+            item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("كلاسيكي", "مخطط", "حديث").forEach { option -> FilterChip(selected = template == option, onClick = { template = option }, label = { Text(option) }) } } }
+            item {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (template == "حديث") Color(0xFFEFF8F5) else Color.White), shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("معيار برو", color = MeyarGreen, fontWeight = FontWeight.Bold)
+                        Divider()
+                        Text(documentType, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Text("اسم العميل: __________________")
+                        Text("البيان: ______________________")
+                        Text("الإجمالي: __________", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onBack) { Text("إلغاء") }
+                    TextButton(onClick = {
+                        saveTemplate()
+                        printHtmlDocument(context, "معاينة $documentType", documentHtml(documentType, listOf("القالب" to template, "العميل" to "________________", "الإجمالي" to "0")))
+                    }) { Text("فتح PDF") }
+                    TextButton(onClick = { saveTemplate(); onBack() }) { Text("حفظ") }
+                }
+            }
+        }
+    }
+}
+
+private fun formatNumber(value: Double): String = NumberFormat.getNumberInstance(ArabicNumberLocale).format(value)
