@@ -1,5 +1,6 @@
 package com.meyarpro.app
 
+import androidx.compose.foundation.horizontalScroll
 import android.os.Bundle
 import android.os.Build
 import android.os.CancellationSignal
@@ -12,6 +13,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -385,12 +389,12 @@ private fun MeyarApp(db: MeyarDatabase) {
             "الحساب السحابي" -> CloudAccountScreen(onBack = { screen = "الرئيسية" })
             "تفعيل التطبيق" -> ActivationScreen(onBack = { screen = "الرئيسية" })
             "تحديث التطبيق" -> UpdateScreen(onBack = { screen = "الرئيسية" })
-            "العملاء" -> AccountsScreen(db, onBack = { screen = "الرئيسية" })
-            "إضافة عميل" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, openAddAccount = true)
-            "دليل الحسابات" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, showAllAccounts = true)
-            "الموردون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "مورد")
-            "الموظفون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "موظف")
-            "الديون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "الديون")
+            "العملاء" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, onNavigate = { screen = it })
+            "إضافة عميل" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, openAddAccount = true, onNavigate = { screen = it })
+            "دليل الحسابات" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, showAllAccounts = true, onNavigate = { screen = it })
+            "الموردون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "مورد", onNavigate = { screen = it })
+            "الموظفون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "موظف", onNavigate = { screen = it })
+            "الديون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "الديون", onNavigate = { screen = it })
             "سند جديد", "سند قبض", "سند صرف" -> VoucherScreen(db, if (screen == "سند صرف") "سند صرف" else "سند قبض", onBack = { screen = "الرئيسية" })
             "حوالة جديدة", "صرف عملات" -> TransferScreen(db, screen, onBack = { screen = "الرئيسية" })
             "قيود يومية" -> JournalScreen(db, onBack = { screen = "الرئيسية" })
@@ -559,7 +563,8 @@ private fun VoucherDialog(
     db: MeyarDatabase,
     onDismiss: () -> Unit,
     onSave: (String, AccountEntity, Double, String, String, String, String, Long) -> Unit,
-    initialType: String = "سند قبض"
+    initialType: String = "سند قبض",
+    initialAccount: AccountEntity? = null
 ) {
     val context = LocalContext.current
     val settings = context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
@@ -571,7 +576,7 @@ private fun VoucherDialog(
     val cashBoxes by db.accountingDao().observeCashBoxes().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
-    var selectedAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var selectedAccount by remember { mutableStateOf<AccountEntity?>(initialAccount) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showCashBoxDialog by remember { mutableStateOf(false) }
     var showCashBoxMenu by remember { mutableStateOf(false) }
@@ -1093,14 +1098,15 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AccountsScreen(
     db: MeyarDatabase,
     onBack: () -> Unit,
     accountType: String? = null,
     showAllAccounts: Boolean = false,
-    openAddAccount: Boolean = false
+    openAddAccount: Boolean = false,
+    onNavigate: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val dao = db.accountingDao()
@@ -1117,8 +1123,8 @@ private fun AccountsScreen(
                                 allAccounts.count { row -> row.name == account.name } == 1)
                     })
                 account.type == "ديون" || account.type == "الديون" ||
-                    (account.type == "عميل" && balance > 0.0) ||
-                    (account.type == "مورد" && balance < 0.0)
+                    (account.type == "عميل" && balance.signum() > 0) ||
+                    (account.type == "مورد" && balance.signum() < 0)
             }
             accountType == null -> account.type == "عميل"
             else -> account.type == accountType
@@ -1129,17 +1135,75 @@ private fun AccountsScreen(
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var search by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<AccountEntity?>(null) }
+    var showFilters by remember { mutableStateOf(true) }
+    var showSearch by remember { mutableStateOf(false) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var currencyMenuExpanded by remember { mutableStateOf(false) }
+    var period by remember { mutableStateOf("الكل") }
+    var sortBy by remember { mutableStateOf("التاريخ") }
+    var descending by remember { mutableStateOf(false) }
+    var currencyFilter by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableStateOf(0) }
+    var voucherFor by remember { mutableStateOf<AccountEntity?>(null) }
     var pendingMessage by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var selectedAccountIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    var showQuickActions by remember { mutableStateOf(false) }
+    var showPaymentReminderInfo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId }
 
     if (selectedAccount != null) {
-        AccountDetailsScreen(db, selectedAccount, onBack = { selectedAccountId = null })
+        AccountDetailsScreen(db, selectedAccount, onBack = { selectedAccountId = null }, onNavigate = onNavigate)
         return
     }
+    voucherFor?.let { target ->
+        VoucherScreen(db, "سند قبض", onBack = { voucherFor = null }, initialAccount = target)
+        return
+    }
+    fun entriesOf(account: AccountEntity) = allEntries.filter {
+        it.accountId == account.syncId ||
+            (it.accountId == null && it.accountName == account.name &&
+                allAccounts.count { row -> row.name == account.name } == 1)
+    }
+    val range: Pair<Long, Long>? = if (period == "الكل") null else java.util.Calendar.getInstance().let { c ->
+        c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0)
+        c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+        when (period) {
+            "يومي" -> c.add(java.util.Calendar.DAY_OF_YEAR, offset)
+            "شهري" -> { c.set(java.util.Calendar.DAY_OF_MONTH, 1); c.add(java.util.Calendar.MONTH, offset) }
+            else -> { c.set(java.util.Calendar.DAY_OF_YEAR, 1); c.add(java.util.Calendar.YEAR, offset) }
+        }
+        val start = c.timeInMillis
+        when (period) {
+            "يومي" -> c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            "شهري" -> c.add(java.util.Calendar.MONTH, 1)
+            else -> c.add(java.util.Calendar.YEAR, 1)
+        }
+        start to (c.timeInMillis - 1)
+    }
+    val dateFormat = java.text.SimpleDateFormat("yyyy/MM/dd", java.util.Locale.US)
+    fun balanceText(account: AccountEntity): String {
+        val m = entriesOf(account).groupBy { it.currency }
+            .mapValues { (_, r) -> r.fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit } }.toMutableMap()
+        if (account.openingBalance.signum() != 0) m["YER"] = (m["YER"] ?: BigDecimal.ZERO) + account.openingBalance
+        return m.filterValues { it.signum() != 0 }.entries
+            .joinToString(" | ") { "${formatNumber(it.value.abs())} ${it.key} ${if (it.value.signum() > 0) "عليه" else "له"}" }
+            .ifBlank { "0" }
+    }
+    fun netOf(account: AccountEntity) =
+        account.openingBalance + entriesOf(account).fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit }
     val visibleAccounts = accounts.filter {
         search.isBlank() || it.name.contains(search.trim(), ignoreCase = true) ||
             it.phone.contains(search.trim(), ignoreCase = true)
+    }.let { list ->
+        val sorted = when (sortBy) {
+            "الرصيد" -> list.sortedBy { netOf(it) }
+            "عدد العمليات" -> list.sortedBy { entriesOf(it).size }
+            "التاريخ" -> list.sortedBy { account -> entriesOf(account).maxOfOrNull { it.dateMillis } ?: Long.MIN_VALUE }
+            else -> list.sortedBy { it.name }
+        }
+        if (descending) sorted.reversed() else sorted
     }
 
     val title = when (accountType) {
@@ -1148,7 +1212,28 @@ private fun AccountsScreen(
         "الديون" -> "الديون"
         else -> if (showAllAccounts) "دليل الحسابات" else "العملاء"
     }
-    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) },
+    val availableCurrencies = (allEntries.map { it.currency } + "YER").distinct().sorted()
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("→", fontSize = 22.sp) } },
+                actions = {
+                    IconButton(onClick = { showFilters = !showFilters }) {
+                        Text("▼", color = MaterialTheme.colorScheme.primary, fontSize = 19.sp)
+                    }
+                    IconButton(onClick = {
+                        val rows = visibleAccounts.map { it.name to balanceText(it) }
+                        printHtmlDocument(context, title, documentHtml(title, rows))
+                    }) {
+                        Text("▣", color = MaterialTheme.colorScheme.primary, fontSize = 21.sp)
+                    }
+                    IconButton(onClick = { showSearch = !showSearch }) {
+                        Text("⌕", color = MaterialTheme.colorScheme.primary, fontSize = 26.sp)
+                    }
+                }
+            )
+        },
         bottomBar = {
             val ids = visibleAccounts.map { it.syncId to it.name }
             val yer = allEntries.filter { e -> e.currency == "YER" && ids.any { it.first == e.accountId || (e.accountId == null && it.second == e.accountName) } }
@@ -1156,82 +1241,412 @@ private fun AccountsScreen(
                 .values.map { rows -> rows.fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit } }
             val owed = yer.filter { it.signum() > 0 }.fold(BigDecimal.ZERO) { a, b -> a + b }
             val due = yer.filter { it.signum() < 0 }.fold(BigDecimal.ZERO) { a, b -> a + b.abs() }
-            Surface(color = Color.White, tonalElevation = 3.dp) {
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
                 Text(
                     "عليه: ${formatNumber(owed)}   له: ${formatNumber(due)}   الرصيد: ${formatNumber(owed - due)} YER",
-                    color = MeyarGreen, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.fillMaxWidth().padding(14.dp)
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 14.dp)
                 )
             }
-        }, floatingActionButton = { FloatingActionButton(onClick = { showAdd = true }, containerColor = MeyarGreen) { Text("＋", fontSize = 26.sp) } }) { padding ->
-        if (visibleAccounts.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text(if (search.isBlank()) "لا توجد حسابات بعد" else "لا توجد حسابات مطابقة")
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    OutlinedTextField(
-                        value = search,
-                        onValueChange = { search = it },
-                        label = { Text("ابحث بالاسم أو رقم الهاتف") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
+        },
+        floatingActionButton = {
+            Box {
+                FloatingActionButton(
+                    onClick = { showQuickActions = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) { Text("＋", fontSize = 26.sp) }
+                DropdownMenu(
+                    expanded = showQuickActions,
+                    onDismissRequest = { showQuickActions = false }
+                ) {
+                    val addLabel = when (accountType) {
+                        "مورد" -> "مورد جديد"
+                        "موظف" -> "موظف جديد"
+                        "الديون" -> "حساب مديونية جديد"
+                        else -> "عميل جديد"
+                    }
+                    DropdownMenuItem(text = { Text(addLabel) }, leadingIcon = { Text("＋", color = MaterialTheme.colorScheme.primary) }, onClick = {
+                        showQuickActions = false
+                        editingAccount = null
+                        showAdd = true
+                    })
+                    DropdownMenuItem(text = { Text("سند جديد") }, leadingIcon = { Text("▣", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("سند جديد") })
+                    DropdownMenuItem(text = { Text("فاتورة جديدة") }, leadingIcon = { Text("▤", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("فاتورة جديدة") })
+                    DropdownMenuItem(text = { Text("مردود جديد") }, leadingIcon = { Text("↶", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("الفواتير والكاشير") })
+                    DropdownMenuItem(text = { Text("حوالة جديدة") }, leadingIcon = { Text("⇄", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("حوالة جديدة") })
+                    DropdownMenuItem(text = { Text("صرف عملات") }, leadingIcon = { Text("⇆", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("صرف عملات") })
+                    DropdownMenuItem(text = { Text("عرض سعر") }, leadingIcon = { Text("٪", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("عروض الأسعار") })
+                    DropdownMenuItem(text = { Text("طلبية جديدة") }, leadingIcon = { Text("☷", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; onNavigate("الطلبيات") })
+                    DropdownMenuItem(text = { Text("إضافة تنبيه سداد") }, leadingIcon = { Text("◷", color = MaterialTheme.colorScheme.primary) }, onClick = { showQuickActions = false; showPaymentReminderInfo = true })
                 }
-                items(visibleAccounts) { account ->
-                    val mine = allEntries.filter {
-                        it.accountId == account.syncId ||
-                            (it.accountId == null && it.accountName == account.name &&
-                                allAccounts.count { row -> row.name == account.name } == 1)
-                    }
-                    val balances = mine.groupBy { it.currency }
-                        .mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit } }
-                        .toMutableMap()
-                    if (account.openingBalance.signum() != 0) {
-                        balances["YER"] = (balances["YER"] ?: BigDecimal.ZERO) + account.openingBalance
-                    }
-                    balances.entries.removeAll { it.value.signum() == 0 }
-                    Card(
-                        onClick = { selectedAccountId = account.id },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = Color.White)
+            }
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (showFilters) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text(account.name, fontWeight = FontWeight.Bold)
-                                    Text("سقف المديونية: ${formatNumber(account.creditLimit)}", color = Color.Gray, fontSize = 12.sp)
-                                    Text(account.phone, color = Color.Gray, fontSize = 13.sp)
+                        if (showSearch) {
+                            OutlinedTextField(
+                                value = search,
+                                onValueChange = { search = it },
+                                placeholder = { Text("ابحث بالاسم أو رقم الهاتف") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                        }
+
+                        // Period selector, arranged like the reference screen while using the app's own theme colors.
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("يومي", "شهري", "الكل", "سنوي").forEach { p ->
+                                FilterChip(
+                                    selected = period == p,
+                                    onClick = { period = p; offset = 0 },
+                                    label = { Text(p, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box {
+                                TextButton(onClick = { sortMenuExpanded = true }) {
+                                    Text("ترتيب حسب $sortBy  ▾", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    if (balances.isEmpty()) Text("0", color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
-                                    balances.forEach { (cur, v) ->
-                                        Text(
-                                            "${formatNumber(v.abs())} $cur ${if (v.signum() > 0) "عليه" else "له"}",
-                                            color = if (v.signum() > 0) Color(0xFFC62828) else MeyarGreen,
-                                            fontWeight = FontWeight.Bold
+                                DropdownMenu(
+                                    expanded = sortMenuExpanded,
+                                    onDismissRequest = { sortMenuExpanded = false }
+                                ) {
+                                    listOf("التاريخ", "الاسم", "الرصيد", "عدد العمليات").forEach { option ->
+                                        DropdownMenuItem(
+                                            text = { Text(option) },
+                                            onClick = { sortBy = option; sortMenuExpanded = false }
                                         )
                                     }
                                 }
                             }
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { editingAccount = account; showAdd = true }) { Text("✎ تعديل", color = MeyarGreen) }
-                                TextButton(onClick = {
-                                    openAccountMessageComposer(context, account.phone, account.name, account.messageMethod)
-                                }) { Text("✉ رسالة", color = MeyarGreen) }
-                                TextButton(enabled = account.phone.isNotBlank(), onClick = {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:${account.phone}")))
-                                }) { Text("☎ اتصال", color = MeyarGreen) }
-                                TextButton(onClick = { deleting = account }) { Text("🗑 حذف", color = Color(0xFFC62828)) }
-                                Spacer(Modifier.weight(1f))
-                                Text("${mine.size} عملية", color = Color.Gray, fontSize = 12.sp)
+                            Spacer(Modifier.weight(1f))
+                            FilterChip(
+                                selected = !descending,
+                                onClick = { descending = false },
+                                label = { Text("تصاعدي", fontSize = 11.sp) }
+                            )
+                            FilterChip(
+                                selected = descending,
+                                onClick = { descending = true },
+                                label = { Text("تنازلي", fontSize = 11.sp) }
+                            )
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("العملة:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Box {
+                                FilterChip(
+                                    selected = currencyFilter == null,
+                                    onClick = { currencyMenuExpanded = true },
+                                    label = { Text(currencyFilter ?: "الكل", fontSize = 12.sp) }
+                                )
+                                DropdownMenu(
+                                    expanded = currencyMenuExpanded,
+                                    onDismissRequest = { currencyMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("الكل") },
+                                        onClick = { currencyFilter = null; currencyMenuExpanded = false }
+                                    )
+                                    availableCurrencies.forEach { currency ->
+                                        DropdownMenuItem(
+                                            text = { Text(currency) },
+                                            onClick = { currencyFilter = currency; currencyMenuExpanded = false }
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("عرض الرصيد حسب العملة المحددة", color = Color.Gray, fontSize = 10.sp)
+                        }
+
+                        val dateRangeLabel = if (range == null) "كل الفترات" else
+                            "من ${dateFormat.format(range.first)}   إلى   ${dateFormat.format(range.second)}"
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(enabled = range != null, onClick = { offset -= 1 }) {
+                                    Text("◀", color = MaterialTheme.colorScheme.onPrimary, fontSize = 16.sp)
+                                }
+                                Text(
+                                    dateRangeLabel,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(enabled = range != null, onClick = { offset += 1 }) {
+                                    Text("▶", color = MaterialTheme.colorScheme.onPrimary, fontSize = 16.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (showSearch) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("ابحث بالاسم أو رقم الهاتف") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    singleLine = true
+                )
+            }
+
+            if (selectedAccountIds.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Text("${selectedAccountIds.size}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        IconButton(onClick = {
+                            selectedAccountIds = if (visibleAccounts.all { it.id in selectedAccountIds }) selectedAccountIds - visibleAccounts.map { it.id }.toSet() else selectedAccountIds + visibleAccounts.map { it.id }.toSet()
+                        }) { Text("☑", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp) }
+                        IconButton(onClick = { showBulkDeleteConfirm = true }) { Text("⌫", color = DebitColor, fontSize = 20.sp) }
+                        IconButton(onClick = {
+                            val selected = visibleAccounts.filter { it.id in selectedAccountIds }
+                            val summary = selected.joinToString("\n") { "${it.name} — ${it.phone} — ${balanceText(it)}" }
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "الحسابات المحددة")
+                                putExtra(Intent.EXTRA_TEXT, summary)
+                            }
+                            context.startActivity(Intent.createChooser(send, "مشاركة الحسابات"))
+                        }) { Text("▤", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp) }
+                        IconButton(onClick = {
+                            val rows = visibleAccounts.filter { it.id in selectedAccountIds }.map { it.name to balanceText(it) }
+                            printHtmlDocument(context, "الحسابات المحددة", documentHtml("الحسابات المحددة", rows))
+                        }) { Text("▣", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp) }
+                        IconButton(onClick = { selectedAccountIds = emptySet() }) { Text("⊗", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 22.sp) }
+                    }
+                }
+            }
+
+            if (visibleAccounts.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(if (search.isBlank()) "لا توجد حسابات بعد" else "لا توجد حسابات مطابقة")
+                }
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    items(visibleAccounts) { account ->
+                        val mine = entriesOf(account).filter { range == null || it.dateMillis in range.first..range.second }
+                        val allMine = entriesOf(account)
+                        val balances = allMine
+                            .filter { currencyFilter == null || it.currency == currencyFilter }
+                            .groupBy { it.currency }
+                            .mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit } }
+                            .toMutableMap()
+                        if (account.openingBalance.signum() != 0 && (currencyFilter == null || currencyFilter == "YER")) {
+                            balances["YER"] = (balances["YER"] ?: BigDecimal.ZERO) + account.openingBalance
+                        }
+                        balances.entries.removeAll { it.value.signum() == 0 }
+
+                        val isSelected = account.id in selectedAccountIds
+                        Card(
+                            modifier = Modifier.fillMaxWidth().combinedClickable(
+                                onClick = {
+                                    if (selectedAccountIds.isNotEmpty()) {
+                                        selectedAccountIds = if (isSelected) selectedAccountIds - account.id else selectedAccountIds + account.id
+                                    } else {
+                                        selectedAccountId = account.id
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedAccountIds = selectedAccountIds + account.id
+                                }
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 2.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (selectedAccountIds.isNotEmpty()) {
+                                    Text(if (isSelected) "✓" else "○", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                }
+                                // Round call shortcut on the right, matching the reference layout.
+                                Box(
+                                    Modifier.size(50.dp).background(
+                                        if (account.phone.isNotBlank()) MaterialTheme.colorScheme.primary else Color.LightGray,
+                                        RoundedCornerShape(50)
+                                    ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            context.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:${account.phone}")))
+                                        },
+                                        enabled = account.phone.isNotBlank(),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Text("☎", color = MaterialTheme.colorScheme.onPrimary, fontSize = 23.sp)
+                                    }
+                                }
+
+                                Column(
+                                    Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        account.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "سقف المديونية: ${formatNumber(account.creditLimit)}",
+                                        color = Color.Gray,
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        account.phone.ifBlank { "—" },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                Column(
+                                    Modifier.width(124.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    if (balances.isEmpty()) {
+                                        Text("0", color = Color(0xFFC62828), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    } else {
+                                        balances.forEach { (currency, value) ->
+                                            Text(
+                                                "${formatNumber(value.abs())} $currency",
+                                                color = if (value.signum() > 0) Color(0xFFC62828) else MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                if (value.signum() > 0) "عليه" else "له",
+                                                color = Color.Gray,
+                                                fontSize = 9.sp
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            Modifier.size(26.dp).clickable { editingAccount = account; showAdd = true },
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("✎", color = MaterialTheme.colorScheme.primary, fontSize = 18.sp) }
+                                        Box(
+                                            Modifier.size(26.dp).clickable {
+                                                openAccountMessageComposer(context, account.phone, account.name, account.messageMethod)
+                                            },
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("✉", color = MaterialTheme.colorScheme.primary, fontSize = 17.sp) }
+                                        Box(
+                                            Modifier.size(26.dp).clickable { voucherFor = account },
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("＋", color = MaterialTheme.colorScheme.primary, fontSize = 21.sp) }
+                                        Box(
+                                            Modifier.size(26.dp).clickable { deleting = account },
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("⌫", color = Color(0xFFC62828), fontSize = 17.sp) }
+                                    }
+                                    Text(
+                                        "${mine.size} عملية",
+                                        color = Color.Gray,
+                                        fontSize = 9.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+    if (showBulkDeleteConfirm) {
+        val chosen = accounts.filter { it.id in selectedAccountIds }
+        val blocked = chosen.count { account -> allEntries.any { it.accountId == account.syncId || (it.accountId == null && it.accountName == account.name) } }
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            title = { Text("حذف الحسابات المحددة؟") },
+            text = { Text(if (blocked == 0) "سيتم حذف ${chosen.size} حساباً من القائمة." else "يوجد $blocked حساباً مرتبطاً بعمليات؛ لن تُحذف الحسابات التي لها عمليات.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBulkDeleteConfirm = false
+                    if (LicenseVerifier.requireWriteAccess(context)) scope.launch {
+                        chosen.filterNot { account -> allEntries.any { it.accountId == account.syncId || (it.accountId == null && it.accountName == account.name) } }
+                            .forEach { account -> dao.upsertAccount(account.copy(deleted = true, updatedAt = System.currentTimeMillis(), deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context))) }
+                        selectedAccountIds = emptySet()
+                    }
+                }) { Text("حذف", color = DebitColor) }
+            },
+            dismissButton = { TextButton(onClick = { showBulkDeleteConfirm = false }) { Text("إلغاء") } }
+        )
+    }
+    if (showPaymentReminderInfo) {
+        AlertDialog(
+            onDismissRequest = { showPaymentReminderInfo = false },
+            title = { Text("تنبيه سداد") },
+            text = { Text("يمكنك تسجيل تذكير السداد من تفاصيل الحساب. لم تتضمن ملفات المشروع المرفوعة شاشة مستقلة لإدارة التنبيهات.") },
+            confirmButton = { TextButton(onClick = { showPaymentReminderInfo = false }) { Text("حسناً") } }
+        )
     }
     deleting?.let { account ->
         val count = allEntries.count { it.accountId == account.syncId || (it.accountId == null && it.accountName == account.name) }
@@ -1674,7 +2089,7 @@ private fun evaluateSimpleExpression(expression: String): String? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBack: () -> Unit) {
+private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
     val context = LocalContext.current
     val dao = db.accountingDao()
     val entries by dao.observeEntriesForAccountId(account.syncId, account.name).collectAsState(initial = emptyList())
@@ -1684,93 +2099,242 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
     val showCurrency = prefs.getBoolean("voucher_show_currency", true)
     val showOpeningBalance = prefs.getBoolean("opening_balance", true)
     val currencies = getConfiguredCurrencies(context)
-    var currencyFilter by remember { mutableStateOf(currencies.first()) }
-    var period by remember { mutableStateOf("الكل") }
-    var showAddMovement by remember { mutableStateOf(false) }
-    val filteredEntries = entries.filter { entry ->
-        entry.currency == currencyFilter && when (period) {
-            "يومي" -> Calendar.getInstance().run {
-                timeInMillis = entry.dateMillis
-                get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR) &&
-                    get(Calendar.DAY_OF_YEAR) == Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-            }
-            "شهري" -> Calendar.getInstance().run {
-                timeInMillis = entry.dateMillis
-                val now = Calendar.getInstance()
-                get(Calendar.YEAR) == now.get(Calendar.YEAR) && get(Calendar.MONTH) == now.get(Calendar.MONTH)
-            }
-            else -> true
-        }
-    }
     val baseCurrency = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
         .getString("base", "YER") ?: "YER"
-    val balance = preciseBalance(
-        if (showOpeningBalance && currencyFilter == baseCurrency) account.openingBalance else BigDecimal.ZERO,
-        entries.filter { it.currency == currencyFilter }
+    var currencyFilter by remember { mutableStateOf(currencies.firstOrNull() ?: "YER") }
+    var period by remember { mutableStateOf("الكل") }
+    var fromDate by remember { mutableStateOf<Long?>(null) }
+    var toDate by remember { mutableStateOf<Long?>(null) }
+    var showPreviousBalance by remember { mutableStateOf(true) }
+    var showAddMovement by remember { mutableStateOf(false) }
+    var showDetailActions by remember { mutableStateOf(false) }
+    var showEditUnavailable by remember { mutableStateOf(false) }
+
+    fun dayStart(value: Long): Long = Calendar.getInstance().apply {
+        timeInMillis = value
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    fun chooseDate(isFrom: Boolean) {
+        val initial = (if (isFrom) fromDate else toDate) ?: System.currentTimeMillis()
+        val calendar = Calendar.getInstance().apply { timeInMillis = initial }
+        android.app.DatePickerDialog(
+            context,
+            { _, year, month, day ->
+                val selected = Calendar.getInstance().apply {
+                    set(year, month, day, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                if (isFrom) fromDate = selected else toDate = selected + 24L * 60L * 60L * 1000L - 1L
+            },
+            calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+    fun withinPeriod(entry: LedgerEntryEntity): Boolean {
+        val date = Calendar.getInstance().apply { timeInMillis = entry.dateMillis }
+        val now = Calendar.getInstance()
+        val periodMatches = when (period) {
+            "يومي" -> date.get(Calendar.YEAR) == now.get(Calendar.YEAR) && date.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+            "شهري" -> date.get(Calendar.YEAR) == now.get(Calendar.YEAR) && date.get(Calendar.MONTH) == now.get(Calendar.MONTH)
+            "سنوي" -> date.get(Calendar.YEAR) == now.get(Calendar.YEAR)
+            else -> true
+        }
+        return periodMatches && (fromDate == null || entry.dateMillis >= dayStart(fromDate!!)) &&
+            (toDate == null || entry.dateMillis <= toDate!!)
+    }
+    val filteredEntries = entries.filter { entry ->
+        entry.currency == currencyFilter && withinPeriod(entry)
+    }.sortedByDescending { it.dateMillis }
+    val opening = if (showOpeningBalance && currencyFilter == baseCurrency) account.openingBalance else BigDecimal.ZERO
+    val currencyEntries = entries.filter { it.currency == currencyFilter }
+    val currentBalance = preciseBalance(opening, currencyEntries)
+    val periodStart = when (period) {
+        "يومي" -> Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        "شهري" -> Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        "سنوي" -> Calendar.getInstance().apply { set(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        else -> null
+    }
+    val priorCutoff = fromDate?.let(::dayStart) ?: periodStart
+    val previousBalance = if (priorCutoff == null) opening else preciseBalance(
+        opening,
+        currencyEntries.filter { it.dateMillis < priorCutoff }
     )
+    val totalDebit = filteredEntries.fold(BigDecimal.ZERO) { total, row -> total.add(BigDecimal(row.debit.toString())) }
+    val totalCredit = filteredEntries.fold(BigDecimal.ZERO) { total, row -> total.add(BigDecimal(row.credit.toString())) }
+    fun balanceAfter(entry: LedgerEntryEntity): BigDecimal {
+        val matching = entries.filter { it.currency == entry.currency && it.dateMillis <= entry.dateMillis }
+        val initial = if (showOpeningBalance && entry.currency == baseCurrency) account.openingBalance else BigDecimal.ZERO
+        return preciseBalance(initial, matching)
+    }
+    val dateFormat = remember { java.text.SimpleDateFormat("yyyy/MM/dd", java.util.Locale.US) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(account.name) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } },
-                actions = { TextButton(onClick = { showAddMovement = true }) { Text("＋") } }
+                title = { Text(account.name, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("→", fontSize = 22.sp) } },
+                actions = {
+                    IconButton(onClick = {
+                        val rows = filteredEntries.map { row ->
+                            "${row.kind} • ${formatNumber(row.amount)} ${row.currency}" to row.description
+                        }
+                        printHtmlDocument(context, "كشف حساب ${account.name}", documentHtml("كشف حساب ${account.name}", listOf("الرصيد الحالي" to formatNumber(currentBalance)) + rows))
+                    }) { Text("▣", color = MaterialTheme.colorScheme.primary, fontSize = 21.sp) }
+                    IconButton(onClick = {
+                        val text = buildString {
+                            append("كشف حساب ${account.name}\n")
+                            append("الرصيد الحالي: ${formatNumber(currentBalance)} $currencyFilter\n")
+                            filteredEntries.forEach { append("${it.kind}: ${formatNumber(it.amount)} ${it.currency} — ${it.description}\n") }
+                        }
+                        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "كشف حساب ${account.name}"); putExtra(Intent.EXTRA_TEXT, text) }
+                        context.startActivity(Intent.createChooser(send, "مشاركة كشف الحساب"))
+                    }) { Text("↗", color = MaterialTheme.colorScheme.primary, fontSize = 22.sp) }
+                }
             )
         },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text("عليه", color = Color.Gray, fontSize = 10.sp)
+                        Text(formatNumber(totalDebit), color = DebitColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("له", color = Color.Gray, fontSize = 10.sp)
+                        Text(formatNumber(totalCredit), color = CreditColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("الرصيد", color = Color.Gray, fontSize = 10.sp)
+                        Text(formatNumber(currentBalance), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAddMovement = true }, containerColor = MeyarGreen) { Text("＋") }
+            Box {
+                FloatingActionButton(onClick = { showDetailActions = true }, containerColor = MaterialTheme.colorScheme.primary) {
+                    Text("＋", fontSize = 26.sp, color = MaterialTheme.colorScheme.onPrimary)
+                }
+                DropdownMenu(expanded = showDetailActions, onDismissRequest = { showDetailActions = false }) {
+                    DropdownMenuItem(text = { Text("إضافة مديونية") }, leadingIcon = { Text("＋", color = MaterialTheme.colorScheme.primary) }, onClick = { showDetailActions = false; showAddMovement = true })
+                    DropdownMenuItem(text = { Text("سند جديد") }, leadingIcon = { Text("▣", color = MaterialTheme.colorScheme.primary) }, onClick = { showDetailActions = false; onNavigate("سند جديد") })
+                    DropdownMenuItem(text = { Text("حوالة جديدة") }, leadingIcon = { Text("⇄", color = MaterialTheme.colorScheme.primary) }, onClick = { showDetailActions = false; onNavigate("حوالة جديدة") })
+                    DropdownMenuItem(text = { Text("صرف عملات") }, leadingIcon = { Text("⇆", color = MaterialTheme.colorScheme.primary) }, onClick = { showDetailActions = false; onNavigate("صرف عملات") })
+                }
+            }
         }
     ) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             item {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("${account.type} • ${account.phone}", color = Color.Gray)
-                        Text("الرصيد الحالي: ${formatNumber(balance)}", color = if (balance >= 0) CreditColor else DebitColor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        if (account.notes.isNotBlank()) Text(account.notes, color = Color.Gray)
-                        if (showAccountStatement) Text("عدد العمليات: ${filteredEntries.size}", color = Color.Gray)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp), horizontalAlignment = Alignment.End) {
+                        Text("${account.type}  •  ${account.phone.ifBlank { "بدون رقم هاتف" }}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Text("الرصيد الحالي: ${formatNumber(currentBalance)} $currencyFilter", color = if (currentBalance.signum() >= 0) DebitColor else CreditColor, fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("عدد العمليات: ${filteredEntries.size}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            if (account.creditLimit > BigDecimal.ZERO) Text("سقف المديونية: ${formatNumber(account.creditLimit)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        if (account.notes.isNotBlank()) Text(account.notes, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             }
             if (showAccountStatement) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (showCurrency) currencies.forEach { code ->
-                            FilterChip(selected = currencyFilter == code, onClick = { currencyFilter = code }, label = { Text(code) })
+                            FilterChip(selected = currencyFilter == code, onClick = { currencyFilter = code }, label = { Text(code, fontWeight = FontWeight.SemiBold) })
                         }
                     }
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("يومي", "شهري", "الكل").forEach { option ->
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("يومي", "شهري", "سنوي", "الكل").forEach { option ->
                             FilterChip(selected = period == option, onClick = { period = option }, label = { Text(option) })
                         }
+                        FilterChip(selected = showPreviousBalance, onClick = { showPreviousBalance = !showPreviousBalance }, label = { Text(if (showPreviousBalance) "☑ الرصيد السابق" else "☐ الرصيد السابق") })
                     }
                 }
-            }
-            item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("العمليات", fontWeight = FontWeight.Bold)
-                    Button(onClick = { showAddMovement = true }) { Text("إضافة مديونية") }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { chooseDate(true) }, modifier = Modifier.weight(1f)) { Text("من: ${fromDate?.let { dateFormat.format(it) } ?: "البداية"}", fontSize = 11.sp) }
+                        TextButton(onClick = { chooseDate(false) }, modifier = Modifier.weight(1f)) { Text("إلى: ${toDate?.let { dateFormat.format(it) } ?: "اليوم"}", fontSize = 11.sp) }
+                        IconButton(onClick = { fromDate = null; toDate = null; period = "الكل" }) { Text("↺", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp) }
+                    }
                 }
-            }
-            if (showAccountStatement) {
+                if (showPreviousBalance) {
+                    item {
+                        Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f), shape = RoundedCornerShape(12.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("الرصيد السابق", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text("${formatNumber(previousBalance)} $currencyFilter", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(10.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("النوع", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.9f), textAlign = TextAlign.Center)
+                            Text("المبلغ", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.85f), textAlign = TextAlign.Center)
+                            Text("التفاصيل", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.3f), textAlign = TextAlign.Center)
+                            Text("الرصيد", color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.85f), textAlign = TextAlign.Center)
+                        }
+                    }
+                }
                 if (filteredEntries.isEmpty()) {
-                    item { Text("لا توجد عمليات لهذا الحساب", Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center, color = Color.Gray) }
+                    item { Text("لا توجد عمليات في الفترة المحددة", Modifier.fillMaxWidth().padding(22.dp), textAlign = TextAlign.Center, color = Color.Gray) }
                 } else {
                     items(filteredEntries) { entry ->
-                        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(entry.kind, fontWeight = FontWeight.Bold)
-                                    Text(if (entry.debit > 0) "عليه" else "له", color = if (entry.debit > 0) DebitColor else CreditColor)
+                        val isDebit = entry.debit > 0.0
+                        val running = balanceAfter(entry)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                    Text(entry.kind, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f), textAlign = TextAlign.Center)
+                                    Text(formatNumber(entry.amount), color = if (isDebit) DebitColor else CreditColor, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f), textAlign = TextAlign.Center)
+                                    Text(entry.description.ifBlank { "—" }, color = MaterialTheme.colorScheme.onSurface, fontSize = 11.sp, modifier = Modifier.weight(1.3f), textAlign = TextAlign.Center, maxLines = 2)
+                                    Text(formatNumber(running), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, modifier = Modifier.weight(0.85f), textAlign = TextAlign.Center)
                                 }
-                                Text("${formatNumber(entry.amount)}${if (showCurrency) " ${entry.currency}" else ""}", fontWeight = FontWeight.Bold)
-                                if (showDate) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.dateMillis)), color = Color.Gray, fontSize = 12.sp)
-                                if (entry.description.isNotBlank()) Text(entry.description, color = Color.Gray)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(if (isDebit) "عليه" else "له", color = if (isDebit) DebitColor else CreditColor, fontSize = 10.sp)
+                                    if (showDate) Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.dateMillis)), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { showEditUnavailable = true }, modifier = Modifier.size(34.dp)) { Text("✎", color = MaterialTheme.colorScheme.primary, fontSize = 17.sp) }
+                                        IconButton(onClick = {
+                                            val rows = listOf(
+                                                "الحساب" to account.name,
+                                                "النوع" to entry.kind,
+                                                "المبلغ" to "${formatNumber(entry.amount)} ${entry.currency}",
+                                                "التفاصيل" to entry.description,
+                                                "الرصيد" to formatNumber(running),
+                                                "التاريخ" to java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.dateMillis))
+                                            )
+                                            printHtmlDocument(context, "عملية ${entry.kind}", documentHtml("تفاصيل العملية", rows))
+                                        }, modifier = Modifier.size(34.dp)) { Text("▣", color = MaterialTheme.colorScheme.primary, fontSize = 17.sp) }
+                                        IconButton(onClick = {
+                                            val text = "${entry.kind} — ${account.name}\n${formatNumber(entry.amount)} ${entry.currency}\n${entry.description}\n${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.dateMillis))}"
+                                            val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
+                                            context.startActivity(Intent.createChooser(send, "مشاركة العملية"))
+                                        }, modifier = Modifier.size(34.dp)) { Text("•••", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1781,6 +2345,14 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
         }
     }
 
+    if (showEditUnavailable) {
+        AlertDialog(
+            onDismissRequest = { showEditUnavailable = false },
+            title = { Text("تعديل العملية") },
+            text = { Text("ملفات المشروع المرفوعة لا تتضمن واجهة تحديث/حذف قيود دفتر الأستاذ؛ لذلك لم أفعّل تعديلًا قد يؤثر على توازن القيد المحاسبي.") },
+            confirmButton = { TextButton(onClick = { showEditUnavailable = false }) { Text("حسناً") } }
+        )
+    }
     if (showAddMovement) {
         var amount by remember { mutableStateOf("") }
         var description by remember { mutableStateOf("") }
@@ -1899,7 +2471,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VoucherScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) {
+private fun VoucherScreen(db: MeyarDatabase, type: String, onBack: () -> Unit, initialAccount: AccountEntity? = null) {
     val context = LocalContext.current
     val dao = db.accountingDao()
     val scope = rememberCoroutineScope()
@@ -1907,6 +2479,7 @@ private fun VoucherScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) {
         db = db,
         onDismiss = onBack,
         initialType = type,
+        initialAccount = initialAccount,
         onSave = { voucherType, account, amount, side, cashBox, currency, description, dateMillis ->
             if (LicenseVerifier.requireWriteAccess(context)) {
                 scope.launch {
