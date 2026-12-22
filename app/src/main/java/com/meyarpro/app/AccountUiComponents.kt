@@ -64,8 +64,7 @@ import java.util.Locale
 
 private val LatinDigitsLocale: Locale = Locale.forLanguageTag("ar-YE-u-nu-latn")
 
-internal fun formatAmountEn(value: BigDecimal): String =
-    NumberFormat.getNumberInstance(LatinDigitsLocale).format(value)
+internal fun formatAmountEn(value: BigDecimal): String = formatDecimalEn(value)
 
 internal fun formatShortDate(millis: Long): String =
     SimpleDateFormat("d/M/yyyy", Locale.US).format(Date(millis))

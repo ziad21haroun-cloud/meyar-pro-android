@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -320,9 +322,9 @@ private fun AddItemFields(existingItem: ItemEntity? = null, onSave: (ItemEntity)
                         name = name.trim(),
                         currency = currency,
                         barcode = barcode.trim(),
-                        purchasePrice = Money.exact(parseLocalizedDouble(purchase) ?: 0.0),
-                        retailPrice = Money.exact(parseLocalizedDouble(retail) ?: 0.0),
-                        wholesalePrice = Money.exact(parseLocalizedDouble(wholesale) ?: 0.0),
+                        purchasePrice = parseLocalizedDecimal(purchase) ?: BigDecimal.ZERO,
+                        retailPrice = parseLocalizedDecimal(retail) ?: BigDecimal.ZERO,
+                        wholesalePrice = parseLocalizedDecimal(wholesale) ?: BigDecimal.ZERO,
                         baseUnit = unit.trim(),
                         minStock = parseLocalizedDouble(minStock) ?: 0.0
                     )
@@ -962,12 +964,12 @@ private fun NewInvoiceDialog(
     var error by remember { mutableStateOf("") }
     var lines by remember { mutableStateOf<List<InvoiceLineEntity>>(emptyList()) }
     val subtotal = lines.sumOf { it.quantity * it.unitPrice }
-    val discountValue = Money.exact(parseLocalizedDouble(discount) ?: 0.0)
-    val taxRate = parseLocalizedDouble(taxPercent) ?: 0.0
-    val taxBase = (subtotal - discountValue).coerceAtLeast(0.0)
-    val tax = taxBase * taxRate / 100.0
+    val discountValue = parseLocalizedDecimal(discount) ?: BigDecimal.ZERO
+    val taxRate = parseLocalizedDecimal(taxPercent) ?: BigDecimal.ZERO
+    val taxBase = (subtotal - discountValue).coerceAtLeast(BigDecimal.ZERO)
+    val tax = taxBase.multiply(taxRate).divide(BigDecimal("100"), java.math.MathContext.DECIMAL128)
     val total = subtotal - discountValue + tax
-    val paidValue = Money.exact(parseLocalizedDouble(paid) ?: 0.0)
+    val paidValue = parseLocalizedDecimal(paid) ?: BigDecimal.ZERO
     val selectedCashBox = cashBoxes.firstOrNull { it.name == cashBoxName && it.currency == currency }
     val accountType = if (type == "مبيعات") "عميل" else "مورد"
     val matchingAccounts = accounts.filter {
@@ -978,7 +980,7 @@ private fun NewInvoiceDialog(
             (itemSearch.isBlank() || it.name.contains(itemSearch, ignoreCase = true) || it.barcode.contains(itemSearch))
     }
     val discountValid = discountValue >= BigDecimal.ZERO && discountValue <= subtotal
-    val taxValid = taxRate >= 0.0
+    val taxValid = taxRate >= BigDecimal.ZERO
     val paidValid = paidValue >= BigDecimal.ZERO && paidValue <= total
     val needsParty = total - paidValue > BigDecimal.ZERO && selectedParty == null
     val needsCashBox = paidValue > BigDecimal.ZERO && selectedCashBox == null
@@ -1022,7 +1024,10 @@ private fun NewInvoiceDialog(
                     }
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         getConfiguredCurrencies(context).forEach { code ->
                             FilterChip(
                                 selected = currency == code,
@@ -1041,7 +1046,10 @@ private fun NewInvoiceDialog(
                 }
                 item {
                     Text("المخزن")
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         warehouses.forEach { warehouse ->
                             FilterChip(
                                 selected = warehouseId == warehouse.id,
@@ -1074,7 +1082,10 @@ private fun NewInvoiceDialog(
                     selectedParty?.let { Text("الحساب المحدد: ${it.name}", color = Color(0xFF176B57)) }
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         cashBoxes.filter { it.currency == currency }.forEach { box ->
                             FilterChip(
                                 selected = cashBoxName == box.name,
@@ -1136,18 +1147,18 @@ private fun NewInvoiceDialog(
                     TextButton(
                         enabled = selectedItem != null &&
                             (parseLocalizedDouble(quantity) ?: 0.0) > 0 &&
-                            (parseLocalizedDouble(unitPrice) ?: 0.0) >= 0,
+                            (parseLocalizedDecimal(unitPrice) ?: BigDecimal.valueOf(-1)) >= BigDecimal.ZERO,
                         onClick = {
                             val item = selectedItem
                             val qty = parseLocalizedDouble(quantity) ?: 0.0
-                            val price = parseLocalizedDouble(unitPrice) ?: 0.0
+                            val price = parseLocalizedDecimal(unitPrice) ?: BigDecimal.ZERO
                             if (item != null && qty > 0) {
                                 val alreadyAdded = lines.filter { it.itemId == item.id }.sumOf { it.quantity }
                                 val available = stockMovements
                                     .filter { it.itemId == item.id && it.warehouseId == warehouseId && !it.deleted }
                                     .sumOf { it.quantity }
                                 if (type == "مبيعات" && alreadyAdded + qty > available) {
-                                    error = "الكمية المطلوبة أكبر من المخزون المتوفر ($available)"
+                                    error = "الكمية المطلوبة أكبر من المخزون المتوفر (${formatQuantityEn(available)})"
                                 } else {
                                     val purchases = stockMovements.filter {
                                         it.itemId == item.id && it.warehouseId == warehouseId && !it.deleted && it.quantity > 0
@@ -1162,8 +1173,8 @@ private fun NewInvoiceDialog(
                                         invoiceId = 0,
                                         itemId = item.id,
                                         quantity = qty,
-                                        unitPrice = Money.exact(price),
-                                        costPrice = if (type == "مبيعات") averageCost else Money.exact(price)
+                                        unitPrice = price,
+                                        costPrice = if (type == "مبيعات") averageCost else price
                                     )
                                     selectedItem = null
                                     itemSearch = ""
@@ -1444,7 +1455,10 @@ private fun CashierView(db: MeyarDatabase) {
 
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("عملة البيع", fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             currencies.forEach { code ->
                 FilterChip(
                     selected = currency == code,
@@ -1454,7 +1468,10 @@ private fun CashierView(db: MeyarDatabase) {
             }
         }
         Text("المخزن", fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             warehouses.forEach { warehouse ->
                 FilterChip(
                     selected = warehouseId == warehouse.id,
@@ -1465,7 +1482,10 @@ private fun CashierView(db: MeyarDatabase) {
         }
         if (warehouses.isEmpty()) Text("أنشئ مخزناً وأضف رصيداً عبر فاتورة شراء أولاً.", color = Color(0xFFB54735))
         Text("الصندوق", fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             cashBoxes.filter { it.currency == currency }.forEach { box ->
                 FilterChip(
                     selected = cashBoxName == box.name,
@@ -1500,7 +1520,10 @@ private fun CashierView(db: MeyarDatabase) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.name, fontWeight = FontWeight.Bold)
-                            Text("المتوفر: $available ${item.baseUnit} • ${item.retailPrice} $currency", color = Color.Gray)
+                            Text(
+                                "المتوفر: ${formatQuantityEn(available)} ${item.baseUnit} • ${formatAmountEn(item.retailPrice)} $currency",
+                                color = Color.Gray
+                            )
                         }
                         Text("＋", color = Color(0xFF176B57), fontSize = 22.sp)
                     }
@@ -1511,7 +1534,7 @@ private fun CashierView(db: MeyarDatabase) {
                 items(cartItems) { item ->
                     val qty = cart[item.id] ?: 0.0
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${item.name} × $qty", Modifier.weight(1f))
+                        Text("${item.name} × ${formatQuantityEn(qty)}", Modifier.weight(1f))
                         TextButton(onClick = {
                             cart = if (qty <= 1) cart - item.id else cart + (item.id to qty - 1)
                         }) { Text("−") }
@@ -1523,7 +1546,7 @@ private fun CashierView(db: MeyarDatabase) {
                 }
             }
         }
-        Text("الإجمالي: $total $currency", fontWeight = FontWeight.Bold, color = Color(0xFF176B57))
+        Text("الإجمالي: ${formatAmountEn(total)} $currency", fontWeight = FontWeight.Bold, color = Color(0xFF176B57))
         if (status.isNotBlank()) Text(status, color = Color(0xFFB54735))
         Button(
             enabled = cart.isNotEmpty() && total > 0 && warehouseId > 0 &&
@@ -1695,9 +1718,9 @@ fun ProfitReportsScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("ملخص المبيعات — $currency", color = Color.Gray)
-                        Text("صافي المبيعات قبل الضريبة: $revenue $currency")
-                        Text("تكلفة الأصناف المسجلة: $cost $currency")
-                        Text("الربح الإجمالي قبل المصروفات: $grossProfit $currency", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("صافي المبيعات قبل الضريبة: ${formatAmountEn(revenue)} $currency")
+                        Text("تكلفة الأصناف المسجلة: ${formatAmountEn(cost)} $currency")
+                        Text("الربح الإجمالي قبل المصروفات: ${formatAmountEn(grossProfit)} $currency", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         if (missingCost) {
                             Text("توجد أصناف بتكلفة غير مسجلة؛ التقرير غير مكتمل.", color = Color(0xFFB54735))
                         }
@@ -1708,7 +1731,7 @@ fun ProfitReportsScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(invoice.partyName.ifBlank { "فاتورة نقدية" }, fontWeight = FontWeight.Bold)
-                        Text("الإجمالي: ${invoice.total}")
+                        Text("الإجمالي: ${formatAmountEn(invoice.total)} ${invoice.currency}")
                     }
                 }
             }

@@ -140,19 +140,6 @@ private val ArabicNumberLocale = Locale.forLanguageTag("ar-YE-u-nu-latn")
 internal val CreditColor = Color(0xFF176B57)
 internal val DebitColor = Color(0xFFB54735)
 
-internal fun normalizeNumericInput(value: String): String = buildString(value.length) {
-    value.forEach { character ->
-        when (character) {
-            '\u066B' -> append('.')
-            '\u066C' -> Unit
-            else -> {
-                val digit = character.digitToIntOrNull()
-                if (digit != null) append(('0'.code + digit).toChar()) else append(character)
-            }
-        }
-    }
-}
-
 internal fun parseLocalizedDouble(value: String): Double? =
     try {
         java.lang.Double.parseDouble(normalizeNumericInput(value))
@@ -493,7 +480,40 @@ private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: Meya
             }, modifier = Modifier.height(76.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) { Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text(action.symbol, color = MeyarGreen, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text(action.title, textAlign = TextAlign.Center, fontSize = 11.sp) } } } } }
             item { Text("الأرصدة والحسابات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             item { LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().height(300.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(accountCards) { card -> AccountBalanceCard(card, accounts, entries) { onNavigate(if (card.title == "العملاء") "العملاء" else if (card.title == "الموردون") "الموردون" else if (card.title == "الموظفون") "الموظفون" else card.title) } } } }
-            item { Text("الإصدار 1.0.0  •  واتساب  •  تلجرام  •  فيسبوك  •  يوتيوب", Modifier.fillMaxWidth(), color = Color.Gray, textAlign = TextAlign.Center, fontSize = 12.sp) }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("الإصدار 1.0.0", color = Color.Gray, fontSize = 12.sp)
+                    Text("  •  ", color = Color.Gray, fontSize = 12.sp)
+                    Text(
+                        "واتساب",
+                        color = MeyarGreen,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("https://wa.me/${DeveloperContact.PHONE}")
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    Text("  •  ", color = Color.Gray, fontSize = 12.sp)
+                    Text(
+                        "تواصل معنا",
+                        color = MeyarGreen,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { onNavigate("تواصل معنا") }
+                    )
+                }
+            }
         }
     }
     if (showVoucher) {
@@ -569,7 +589,7 @@ private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: Meya
 private fun VoucherDialog(
     db: MeyarDatabase,
     onDismiss: () -> Unit,
-    onSave: (String, AccountEntity, Double, String, String, String, String, Long) -> Unit,
+    onSave: (String, AccountEntity, BigDecimal, String, String, String, String, Long) -> Unit,
     initialType: String = "سند قبض",
     initialAccount: AccountEntity? = null
 ) {
@@ -846,14 +866,14 @@ private fun VoucherDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (voucherSidesEnabled || side == "عليه") {
                     Button(
-                        enabled = selectedAccount != null && cashBoxCurrencyMatches && (parseLocalizedDouble(amount) ?: 0.0) > 0,
+                        enabled = selectedAccount != null && cashBoxCurrencyMatches && (parseLocalizedDecimal(amount) ?: BigDecimal.ZERO) > BigDecimal.ZERO,
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DebitColor),
                         onClick = {
                     val account = selectedAccount
-                    val value = parseLocalizedDouble(amount)
-                    if (account == null || value == null || value <= 0) {
+                    val value = parseLocalizedDecimal(amount)
+                    if (account == null || value == null || value <= BigDecimal.ZERO) {
                         error = "اختر حساباً وأدخل مبلغاً صحيحاً"
                     } else if (!cashBoxCurrencyMatches) {
                         error = "اختر صندوقاً مسجلاً بالعملة نفسها"
@@ -866,14 +886,14 @@ private fun VoucherDialog(
                 }
                 if (voucherSidesEnabled || side == "له") {
                     Button(
-                        enabled = selectedAccount != null && cashBoxCurrencyMatches && (parseLocalizedDouble(amount) ?: 0.0) > 0,
+                        enabled = selectedAccount != null && cashBoxCurrencyMatches && (parseLocalizedDecimal(amount) ?: BigDecimal.ZERO) > BigDecimal.ZERO,
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CreditColor),
                         onClick = {
                             val account = selectedAccount
-                            val value = parseLocalizedDouble(amount)
-                            if (account == null || value == null || value <= 0) {
+                            val value = parseLocalizedDecimal(amount)
+                            if (account == null || value == null || value <= BigDecimal.ZERO) {
                                 error = "اختر حساباً وأدخل مبلغاً صحيحاً"
                             } else if (!cashBoxCurrencyMatches) {
                                 error = "اختر صندوقاً مسجلاً بالعملة نفسها"
@@ -908,11 +928,11 @@ private fun VoucherDialog(
                             name = name,
                             phone = phone,
                             type = accountType,
-                            creditLimit = Money.exact(limit),
+                            creditLimit = limit,
                             defaultCashBox = box,
                             messageMethod = method,
                             sendTiming = timing,
-                            openingBalance = Money.exact(opening),
+                            openingBalance = opening,
                             notes = notes
                         )
                     )
@@ -989,7 +1009,7 @@ private fun VoucherDialog(
 
 private fun debtAdjustmentEntries(
     account: AccountEntity,
-    amount: Double,
+    amount: BigDecimal,
     side: String,
     currency: String,
     description: String,
@@ -998,18 +1018,18 @@ private fun debtAdjustmentEntries(
     deviceId: String,
     operationId: String
 ): List<LedgerEntryEntity> {
-    val accountDebit = if (side == "عليه") amount else 0.0
-    val accountCredit = if (side == "له") amount else 0.0
+    val accountDebit = if (side == "عليه") amount else BigDecimal.ZERO
+    val accountCredit = if (side == "له") amount else BigDecimal.ZERO
     return listOf(
         LedgerEntryEntity(
             kind = "مديونية",
             accountName = account.name,
             accountId = account.syncId,
-            amount = Money.exact(amount),
+            amount = amount,
             currency = currency,
             description = description,
-            debit = Money.exact(accountDebit),
-            credit = Money.exact(accountCredit),
+            debit = accountDebit,
+            credit = accountCredit,
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -1019,11 +1039,11 @@ private fun debtAdjustmentEntries(
             kind = "مقابل مديونية",
             accountName = "أرصدة أولية وتسويات",
             counterpartyName = account.name,
-            amount = Money.exact(amount),
+            amount = amount,
             currency = currency,
             description = description,
-            debit = Money.exact(accountCredit),
-            credit = Money.exact(accountDebit),
+            debit = accountCredit,
+            credit = accountDebit,
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -1037,31 +1057,32 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
     val context = LocalContext.current
     val baseCurrency = context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
         .getString("base", "YER") ?: "YER"
+    val currencySuffix = currencyShortSuffix(baseCurrency)
+    val baseEntries = entries.filter { !it.deleted && it.currency == baseCurrency }
+    val uniqueNames = accounts.groupingBy { it.name }.eachCount().filterValues { it == 1 }.keys
     fun balanceFor(type: String): BigDecimal {
         val matchingAccounts = accounts.filter { it.type == type }
         val accountIds = matchingAccounts.map { it.syncId }.toSet()
-        val names = matchingAccounts.map { it.name }
-            .filter { name -> accounts.count { it.name == name } == 1 }
-            .toSet()
-        val matchingEntries = entries.filter {
-                (it.accountId in accountIds || (it.accountId == null && it.accountName in names)) &&
-                    it.currency == baseCurrency
-            }
+        val names = matchingAccounts.map { it.name }.filter { it in uniqueNames }.toSet()
+        val matchingEntries = baseEntries.filter {
+            it.accountId in accountIds || (it.accountId == null && it.accountName in names)
+        }
         return Money.sumExact(matchingAccounts.map { it.openingBalance })
             .add(Money.netExact(matchingEntries.map { it.debit }, matchingEntries.map { it.credit }))
     }
     fun accountBalance(account: AccountEntity): BigDecimal {
-        val accountEntries = entries.filter {
-                (it.accountId == account.syncId || (it.accountId == null && it.accountName == account.name)) &&
-                    (it.accountId != null || accounts.count { row -> row.name == account.name } == 1) &&
-                    it.currency == baseCurrency
-            }
+        val accountEntries = baseEntries.filter { entryMatchesAccount(it, account, uniqueNames) }
         return preciseBalance(account.openingBalance, accountEntries)
     }
 
     val debtAccounts = accounts.filter { it.type == "ديون" || it.type == "الديون" ||
         (it.type == "عميل" && accountBalance(it) > BigDecimal.ZERO) ||
         (it.type == "مورد" && accountBalance(it) < BigDecimal.ZERO)
+    }
+    val expenseRows = baseEntries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }
+    val expenseDebitRows = expenseRows.filter { it.debit.signum() > 0 }
+    val otherAccounts = accounts.filter {
+        it.type !in listOf("عميل", "مورد", "موظف", "ديون", "الديون")
     }
     val total = when (card.title) {
         "العملاء" -> balanceFor("عميل")
@@ -1075,27 +1096,38 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
                 else -> BigDecimal.ZERO
             }
         }
-        "الصرفيات" -> entries.filter { it.kind.contains("صرف") || it.kind.contains("مصروف") }
-            .sumOf { it.amount }
-        else -> BigDecimal.ZERO
+        "الصرفيات" -> if (expenseDebitRows.isNotEmpty()) {
+            Money.sumExact(expenseDebitRows.map { it.debit })
+        } else {
+            Money.sumExact(expenseRows.map { it.amount })
+        }
+        else -> Money.sumExact(otherAccounts.map { accountBalance(it) })
+            .takeIf { otherAccounts.isNotEmpty() }
+            ?: Money.sumExact(baseEntries.filter { it.debit.signum() > 0 }.map { it.debit })
     }
     val count = when (card.title) {
         "العملاء" -> accounts.count { it.type == "عميل" }
         "الموردون" -> accounts.count { it.type == "مورد" }
         "الموظفون" -> accounts.count { it.type == "موظف" }
         "الديون" -> debtAccounts.size
-        "الصرفيات" -> entries.count { it.kind.contains("صرف") || it.kind.contains("مصروف") }
-        else -> entries.size
+        "الصرفيات" -> expenseDebitRows.ifEmpty { expenseRows }.size
+        else -> otherAccounts.size.takeIf { it > 0 } ?: baseEntries.size
     }
-    Card(onClick = onClick, modifier = Modifier.height(90.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+    val formattedValue = "${formatNumber(total)} $currencySuffix"
+    val valueFontSize = when {
+        formattedValue.length > 14 -> 12.sp
+        formattedValue.length > 11 -> 13.sp
+        else -> 15.sp
+    }
+    Card(onClick = onClick, modifier = Modifier.height(94.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) { Text(card.symbol, color = MeyarGreen); Text("  ${card.title}") }
             Text(
-                formatNumber(total),
+                formattedValue,
                 modifier = Modifier.fillMaxWidth(),
                 color = MeyarGreen,
                 fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
+                fontSize = valueFontSize,
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -1813,11 +1845,11 @@ private fun AccountsScreen(
                     name = name,
                     phone = phone,
                     type = type,
-                    creditLimit = Money.exact(limit),
+                    creditLimit = limit,
                     defaultCashBox = box,
                     messageMethod = method,
                     sendTiming = timing,
-                    openingBalance = Money.exact(opening),
+                    openingBalance = opening,
                     notes = notes,
                     updatedAt = now,
                     deviceId = deviceId
@@ -1827,11 +1859,11 @@ private fun AccountsScreen(
                     name = name,
                     phone = phone,
                     type = type,
-                    creditLimit = Money.exact(limit),
+                    creditLimit = limit,
                     defaultCashBox = box,
                     messageMethod = method,
                     sendTiming = timing,
-                    openingBalance = Money.exact(opening),
+                    openingBalance = opening,
                     notes = notes,
                     updatedAt = now,
                     deviceId = deviceId,
@@ -1913,7 +1945,7 @@ private fun AccountDialog(
     defaultType: String = "عميل",
     cashBoxes: List<CashBoxEntity> = emptyList(),
     existingAccount: AccountEntity? = null,
-    onSave: (String, String, String, Double, String, String, String, Double, String) -> Unit
+    onSave: (String, String, String, BigDecimal, String, String, String, BigDecimal, String) -> Unit
 ) {
     val context = LocalContext.current
     var name by remember(existingAccount) { mutableStateOf(existingAccount?.name ?: "") }
@@ -2141,11 +2173,11 @@ private fun AccountDialog(
                                 name.trim(),
                                 phone.trim(),
                                 type,
-                                if (creditLimitEnabled) parseLocalizedDouble(limit) ?: 0.0 else 0.0,
+                                if (creditLimitEnabled) parseLocalizedDecimal(limit) ?: BigDecimal.ZERO else BigDecimal.ZERO,
                                 box.trim(),
                                 method.trim(),
                                 timing.trim(),
-                                if (openingEnabled) parseLocalizedDouble(opening) ?: 0.0 else 0.0,
+                                if (openingEnabled) parseLocalizedDecimal(opening) ?: BigDecimal.ZERO else BigDecimal.ZERO,
                                 notes.trim()
                             )
                         }
@@ -2196,23 +2228,6 @@ private fun accountFieldColors() = androidx.compose.material3.OutlinedTextFieldD
     focusedBorderColor = MaterialTheme.colorScheme.primary,
     unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
 )
-
-private fun evaluateSimpleExpression(expression: String): String? {
-    val value = expression.trim().replace(',', '.')
-    parseLocalizedDouble(value)?.takeIf(Double::isFinite)?.let { return it.toString() }
-    val match = Regex("""^(-?\d+(?:\.\d+)?)\s*([+\-*/])\s*(-?\d+(?:\.\d+)?)$""")
-        .matchEntire(value) ?: return null
-    val first = parseLocalizedDouble(match.groupValues[1]) ?: return null
-    val second = parseLocalizedDouble(match.groupValues[3]) ?: return null
-    val result = when (match.groupValues[2]) {
-        "+" -> first + second
-        "-" -> first - second
-        "*" -> first * second
-        "/" -> if (second != 0.0) first / second else return null
-        else -> return null
-    }
-    return result.takeIf(Double::isFinite)?.toString()
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -2621,11 +2636,11 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (showSideButtons || prefs.getString("voucher_default_side", "عليه") == "عليه") {
                         Button(
-                            enabled = (parseLocalizedDouble(amount) ?: 0.0) > 0,
+                            enabled = (parseLocalizedDecimal(amount) ?: BigDecimal.ZERO) > BigDecimal.ZERO,
                             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DebitColor),
                             onClick = {
-                                val value = parseLocalizedDouble(amount)
-                                if (value == null || value <= 0) {
+                                val value = parseLocalizedDecimal(amount)
+                                if (value == null || value <= BigDecimal.ZERO) {
                                     error = "أدخل مبلغاً صحيحاً"
                                 } else if (LicenseVerifier.requireWriteAccess(context)) {
                                     scope.launch {
@@ -2651,11 +2666,11 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                     }
                     if (showSideButtons || prefs.getString("voucher_default_side", "عليه") == "له") {
                         Button(
-                            enabled = (parseLocalizedDouble(amount) ?: 0.0) > 0,
+                            enabled = (parseLocalizedDecimal(amount) ?: BigDecimal.ZERO) > BigDecimal.ZERO,
                             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CreditColor),
                             onClick = {
-                                val value = parseLocalizedDouble(amount)
-                                if (value == null || value <= 0) {
+                                val value = parseLocalizedDecimal(amount)
+                                if (value == null || value <= BigDecimal.ZERO) {
                                     error = "أدخل مبلغاً صحيحاً"
                                 } else if (LicenseVerifier.requireWriteAccess(context)) {
                                     scope.launch {
@@ -2727,7 +2742,7 @@ private fun VoucherScreen(db: MeyarDatabase, type: String, onBack: () -> Unit, i
 private fun voucherEntries(
     type: String,
     account: AccountEntity,
-    amount: Double,
+    amount: BigDecimal,
     side: String,
     cashBox: String,
     currency: String,
@@ -2737,19 +2752,19 @@ private fun voucherEntries(
     deviceId: String,
     operationId: String
 ): List<LedgerEntryEntity> {
-    val accountDebit = if (side == "عليه") amount else 0.0
-    val accountCredit = if (side == "له") amount else 0.0
+    val accountDebit = if (side == "عليه") amount else BigDecimal.ZERO
+    val accountCredit = if (side == "له") amount else BigDecimal.ZERO
     return listOf(
         LedgerEntryEntity(
             kind = type,
             accountName = account.name,
             accountId = account.syncId,
             counterpartyName = cashBox,
-            amount = Money.exact(amount),
+            amount = amount,
             currency = currency,
             description = description,
-            debit = Money.exact(accountDebit),
-            credit = Money.exact(accountCredit),
+            debit = accountDebit,
+            credit = accountCredit,
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -2759,11 +2774,11 @@ private fun voucherEntries(
             kind = type,
             counterpartyName = account.name,
             cashBoxName = cashBox,
-            amount = Money.exact(amount),
+            amount = amount,
             currency = currency,
             description = description,
-            debit = Money.exact(accountCredit),
-            credit = Money.exact(accountDebit),
+            debit = accountCredit,
+            credit = accountDebit,
             dateMillis = dateMillis,
             updatedAt = updatedAt,
             deviceId = deviceId,
@@ -2789,10 +2804,10 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
     var rate by remember { mutableStateOf("1") }
     var description by remember { mutableStateOf("") }
     val isExchange = type == "صرف عملات"
-    val sourceAmount = parseLocalizedDouble(amount)
-    val exchangeRate = parseLocalizedDouble(rate)
+    val sourceAmount = parseLocalizedDecimal(amount)
+    val exchangeRate = parseLocalizedDecimal(rate)
     val destinationAmount = if (isExchange && sourceAmount != null && exchangeRate != null) {
-        sourceAmount * exchangeRate
+        sourceAmount.multiply(exchangeRate)
     } else {
         sourceAmount
     }
@@ -2800,7 +2815,7 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
         item { OutlinedTextField(source, { source = it }, label = { Text("من حساب أو صندوق") }, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(destination, { destination = it }, label = { Text("إلى حساب أو صندوق") }, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(amount, { amount = normalizeNumericInput(it) }, label = { Text("المبلغ ($currency)") }, modifier = Modifier.fillMaxWidth()) }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        item { Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             currencies.forEach { code ->
                 FilterChip(selected = currency == code, onClick = {
                     currency = code
@@ -2813,7 +2828,7 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
         if (isExchange) {
             item {
                 Text("عملة الاستلام")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     currencies.forEach { code ->
                         FilterChip(
                             selected = destinationCurrency == code,
@@ -2835,7 +2850,7 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
             item {
                 Text(
                     "المبلغ المستلم: ${
-                        destinationAmount?.takeIf { it.isFinite() }?.let(::formatNumber) ?: "0"
+                        destinationAmount?.let(::formatNumber) ?: "0"
                     } $destinationCurrency"
                 )
             }
@@ -2845,10 +2860,10 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
             TextButton(
                 enabled = source.isNotBlank() && destination.isNotBlank() &&
                     source.trim() != destination.trim() &&
-                    sourceAmount?.let { it > 0.0 && it.isFinite() } == true &&
-                    destinationAmount?.let { it > 0.0 && it.isFinite() } == true &&
+                    sourceAmount?.let { it > BigDecimal.ZERO } == true &&
+                    destinationAmount?.let { it > BigDecimal.ZERO } == true &&
                     (!isExchange || (currency != destinationCurrency &&
-                        exchangeRate?.let { it > 0.0 && it.isFinite() } == true)),
+                        exchangeRate?.let { it > BigDecimal.ZERO } == true)),
                 onClick = {
                     val outgoingAmount = sourceAmount ?: return@TextButton
                     val incomingAmount = destinationAmount ?: return@TextButton
@@ -2858,16 +2873,17 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
                             val deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context)
                             val operationId = java.util.UUID.randomUUID().toString()
                             val kind = if (isExchange) "صرف عملات" else "حوالة"
+                            val appliedRate = if (isExchange) exchangeRate ?: BigDecimal.ONE else BigDecimal.ONE
                             val sourceEntry = LedgerEntryEntity(
                                 kind = kind,
                                 accountName = source.trim(),
                                 counterpartyName = destination.trim(),
                                 cashBoxName = source.trim(),
-                                amount = Money.exact(outgoingAmount),
+                                amount = outgoingAmount,
                                 currency = currency,
-                                exchangeRate = Money.exact(if (isExchange) exchangeRate ?: 1.0 else 1.0),
+                                exchangeRate = appliedRate,
                                 description = description.trim(),
-                                credit = Money.exact(outgoingAmount),
+                                credit = outgoingAmount,
                                 dateMillis = now,
                                 updatedAt = now,
                                 deviceId = deviceId,
@@ -2878,11 +2894,11 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
                                 accountName = destination.trim(),
                                 counterpartyName = source.trim(),
                                 cashBoxName = destination.trim(),
-                                amount = Money.exact(incomingAmount),
+                                amount = incomingAmount,
                                 currency = if (isExchange) destinationCurrency else currency,
-                                exchangeRate = Money.exact(if (isExchange) exchangeRate ?: 1.0 else 1.0),
+                                exchangeRate = appliedRate,
                                 description = description.trim(),
-                                debit = Money.exact(incomingAmount),
+                                debit = incomingAmount,
                                 dateMillis = now,
                                 updatedAt = now,
                                 deviceId = deviceId,
@@ -2913,7 +2929,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val accounts by dao.observeAccounts().collectAsState(initial = emptyList())
-    val value = parseLocalizedDouble(amount)
+    val value = parseLocalizedDecimal(amount)
     val debitAccountRecord = accounts.singleOrNull { it.name == debitAccount.trim() }
     val creditAccountRecord = accounts.singleOrNull { it.name == creditAccount.trim() }
     Scaffold(topBar = { TopAppBar(title = { Text("القيود اليومية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2927,7 +2943,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
             item { Text("اكتب اسم حساب مسجّل وفريد في دليل الحسابات.", color = Color.Gray) }
         }
         item { OutlinedTextField(amount, { amount = normalizeNumericInput(it); error = "" }, label = { Text("المبلغ") }, modifier = Modifier.fillMaxWidth()) }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        item { Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             getConfiguredCurrencies(context).forEach { code ->
                 FilterChip(selected = currency == code, onClick = { currency = code }, label = { Text(code) })
             }
@@ -2939,7 +2955,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 enabled = debitAccountRecord != null &&
                     creditAccountRecord != null &&
                     debitAccountRecord.syncId != creditAccountRecord.syncId &&
-                    value?.let { it > 0.0 && it.isFinite() } == true,
+                    value?.let { it > BigDecimal.ZERO } == true,
                 onClick = {
                     val journalAmount = value ?: return@TextButton
                     val selectedDebitAccount = debitAccountRecord ?: return@TextButton
@@ -2953,7 +2969,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
                                         journalId = 0,
                                         accountName = selectedDebitAccount.name,
                                         side = "مدين",
-                                        amount = Money.exact(journalAmount),
+                                        amount = journalAmount,
                                         currency = currency.trim(),
                                         accountId = selectedDebitAccount.syncId
                                     ),
@@ -2961,7 +2977,7 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
                                         journalId = 0,
                                         accountName = selectedCreditAccount.name,
                                         side = "دائن",
-                                        amount = Money.exact(journalAmount),
+                                        amount = journalAmount,
                                         currency = currency.trim(),
                                         accountId = selectedCreditAccount.syncId
                                     )
@@ -3707,7 +3723,7 @@ private fun CashBoxesScreen(db: MeyarDatabase, onBack: () -> Unit, openAddCashBo
                             CashBoxEntity(
                                 name = name.trim(),
                                 currency = currency.trim(),
-                                openingBalance = Money.exact(parseLocalizedDouble(opening) ?: 0.0)
+                                openingBalance = parseLocalizedDecimal(opening) ?: BigDecimal.ZERO
                             )
                         )
                         showAdd = false
@@ -4196,35 +4212,53 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
     val accounts by dao.observeAccounts().collectAsState(initial = emptyList())
     val items by dao.observeItems().collectAsState(initial = emptyList())
     val entries by dao.observeEntries().collectAsState(initial = emptyList())
-    val now = Calendar.getInstance()
-    val monthStart = Calendar.getInstance().apply {
-        set(Calendar.DAY_OF_MONTH, 1)
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-    val previousMonthStart = Calendar.getInstance().apply {
-        timeInMillis = monthStart
-        add(Calendar.MONTH, -1)
-    }.timeInMillis
-    val salesThisMonth = invoices.filter {
-        !it.deleted && it.type == "مبيعات" && it.dateMillis >= monthStart
-    }.sumOf { it.total }
-    val salesPreviousMonth = invoices.filter {
-        !it.deleted && it.type == "مبيعات" &&
-            it.dateMillis >= previousMonthStart && it.dateMillis < monthStart
-    }.sumOf { it.total }
-    val salesGrowth = if (salesPreviousMonth > 0.0) {
-        ((salesThisMonth - salesPreviousMonth) / salesPreviousMonth * 100.0)
-    } else BigDecimal.ZERO
-    val debit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.debit })
-    val credit = Money.sumExact(entries.filter { it.deleted.not() }.map { it.credit })
-    val receivables = accounts.filter { it.deleted.not() && it.type.contains("عميل") }
-        .sumOf { it.openingBalance }
-    val lowStockCount = items.count { it.deleted.not() && it.minStock > 0.0 }
-    val defaultCurrency = context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
-        .getString("default_currency", "YER") ?: "YER"
+    val stockMovements by dao.observeStockMovements().collectAsState(initial = emptyList())
+    val baseCurrency = remember {
+        context.getSharedPreferences("meyar_currencies", android.content.Context.MODE_PRIVATE)
+            .getString("base", "YER") ?: "YER"
+    }
+    val defaultCurrency = remember {
+        context.getSharedPreferences("meyar_settings", android.content.Context.MODE_PRIVATE)
+            .getString("default_currency", baseCurrency) ?: baseCurrency
+    }
+    val availableCurrencies = remember(entries, invoices, baseCurrency) {
+        (getConfiguredCurrencies(context) + invoices.map { it.currency } + entries.map { it.currency })
+            .distinct()
+    }
+    var selectedCurrency by remember {
+        mutableStateOf(defaultCurrency.takeIf { it in availableCurrencies } ?: baseCurrency)
+    }
+    val monthStart = remember {
+        Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+    val previousMonthStart = remember(monthStart) {
+        Calendar.getInstance().apply {
+            timeInMillis = monthStart
+            add(Calendar.MONTH, -1)
+        }.timeInMillis
+    }
+    val metrics = remember(
+        selectedCurrency, baseCurrency, monthStart, previousMonthStart,
+        invoices, accounts, entries, items, stockMovements
+    ) {
+        computeCurrencyDashboardMetrics(
+            currency = selectedCurrency,
+            baseCurrency = baseCurrency,
+            monthStartMillis = monthStart,
+            previousMonthStartMillis = previousMonthStart,
+            invoices = invoices,
+            accounts = accounts,
+            entries = entries,
+            items = items,
+            stockMovements = stockMovements
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -4241,17 +4275,39 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                 Text("مؤشرات المتجر", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = MeyarGreen)
             }
             item {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    availableCurrencies.forEach { code ->
+                        FilterChip(
+                            selected = selectedCurrency == code,
+                            onClick = { selectedCurrency = code },
+                            label = { Text(code) }
+                        )
+                    }
+                }
+            }
+            item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("مبيعات الشهر", color = Color.Gray)
-                            Text(formatNumber(salesThisMonth), fontWeight = FontWeight.Bold, color = MeyarGreen)
+                            Text("مبيعات الشهر", color = Color.Gray, fontSize = 12.sp)
+                            Text(
+                                "${formatNumber(metrics.salesThisMonth)} $selectedCurrency",
+                                fontWeight = FontWeight.Bold,
+                                color = MeyarGreen
+                            )
                         }
                     }
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("نمو الشهر", color = Color.Gray)
-                            Text("${formatNumber(salesGrowth)}%", fontWeight = FontWeight.Bold)
+                            Text("نمو الشهر", color = Color.Gray, fontSize = 12.sp)
+                            Text(
+                                "${formatNumber(metrics.salesGrowthPercent)}%",
+                                fontWeight = FontWeight.Bold,
+                                color = if (metrics.salesGrowthPercent.signum() < 0) DebitColor else MeyarGreen
+                            )
                         }
                     }
                 }
@@ -4260,14 +4316,46 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("الديون والأرصدة", color = Color.Gray)
-                            Text(formatNumber(receivables), fontWeight = FontWeight.Bold, color = MeyarGreen)
+                            Text("مستحقات لك", color = Color.Gray, fontSize = 12.sp)
+                            Text(
+                                "${formatNumber(metrics.receivables)} $selectedCurrency",
+                                fontWeight = FontWeight.Bold,
+                                color = MeyarGreen
+                            )
                         }
                     }
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("أصناف محددة تنبيهاً", color = Color.Gray)
-                            Text("$lowStockCount", fontWeight = FontWeight.Bold)
+                            Text("التزامات عليك", color = Color.Gray, fontSize = 12.sp)
+                            Text(
+                                "${formatNumber(metrics.payables)} $selectedCurrency",
+                                fontWeight = FontWeight.Bold,
+                                color = DebitColor
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(Modifier.weight(1f)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("المصروفات والصرف", color = Color.Gray, fontSize = 12.sp)
+                            Text(
+                                "${formatNumber(metrics.expenses)} $selectedCurrency",
+                                fontWeight = FontWeight.Bold,
+                                color = DebitColor
+                            )
+                        }
+                    }
+                    Card(Modifier.weight(1f)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("نقص مخزون فعلي", color = Color.Gray, fontSize = 12.sp)
+                            Text(
+                                "${metrics.lowStockCount}",
+                                fontWeight = FontWeight.Bold,
+                                color = if (metrics.lowStockCount > 0) DebitColor else MeyarGreen
+                            )
                         }
                     }
                 }
@@ -4275,10 +4363,10 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("ملخص المحاسبة", fontWeight = FontWeight.Bold, color = MeyarGreen)
-                        Text("إجمالي المدين: ${formatNumber(debit)} $defaultCurrency")
-                        Text("إجمالي الدائن: ${formatNumber(credit)} $defaultCurrency")
-                        val balanced = debit.compareTo(credit) == 0
+                        Text("ملخص المحاسبة ($selectedCurrency)", fontWeight = FontWeight.Bold, color = MeyarGreen)
+                        Text("إجمالي المدين: ${formatNumber(metrics.totalDebit)} $selectedCurrency")
+                        Text("إجمالي الدائن: ${formatNumber(metrics.totalCredit)} $selectedCurrency")
+                        val balanced = metrics.totalDebit.compareTo(metrics.totalCredit) == 0
                         Text(
                             if (balanced) "الميزان متوازن" else "يوجد فرق ميزان يحتاج مراجعة",
                             color = if (balanced) MeyarGreen else DebitColor,
@@ -4289,7 +4377,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
             }
             item {
                 Text(
-                    "أداء المبيعات: الشهر الحالي ${formatNumber(salesThisMonth)} مقابل ${formatNumber(salesPreviousMonth)} في الشهر السابق",
+                    "أداء المبيعات ($selectedCurrency): الشهر الحالي ${formatNumber(metrics.salesThisMonth)} مقابل ${formatNumber(metrics.salesPreviousMonth)} في الشهر السابق",
                     color = Color.Gray
                 )
             }
@@ -4696,6 +4784,11 @@ private fun PersonalDataScreen(onBack: () -> Unit) {
                             .putString("header_font", headerFont)
                             .putString("logo_size", logoSize)
                             .apply()
+                        android.widget.Toast.makeText(
+                            context,
+                            "تم حفظ البيانات الشخصية",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                 ) { Text("حفظ") }
             }
@@ -4892,5 +4985,5 @@ private fun DocumentDesignScreen(onBack: () -> Unit) {
     }
 }
 
-private fun formatNumber(value: Double): String = NumberFormat.getNumberInstance(ArabicNumberLocale).format(value)
-private fun formatNumber(value: BigDecimal): String = NumberFormat.getNumberInstance(ArabicNumberLocale).format(value)
+private fun formatNumber(value: Double): String = formatQuantityEn(value)
+private fun formatNumber(value: BigDecimal): String = formatDecimalEn(value)
