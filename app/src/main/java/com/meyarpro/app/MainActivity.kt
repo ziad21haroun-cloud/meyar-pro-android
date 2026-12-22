@@ -1128,6 +1128,7 @@ private fun AccountsScreen(
     var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var search by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<AccountEntity?>(null) }
     var pendingMessage by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     val scope = rememberCoroutineScope()
     val selectedAccount = accounts.firstOrNull { it.id == selectedAccountId }
@@ -1147,7 +1148,22 @@ private fun AccountsScreen(
         "الديون" -> "الديون"
         else -> if (showAllAccounts) "دليل الحسابات" else "العملاء"
     }
-    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }, floatingActionButton = { FloatingActionButton(onClick = { showAdd = true }, containerColor = MeyarGreen) { Text("＋", fontSize = 26.sp) } }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) },
+        bottomBar = {
+            val ids = visibleAccounts.map { it.syncId to it.name }
+            val yer = allEntries.filter { e -> e.currency == "YER" && ids.any { it.first == e.accountId || (e.accountId == null && it.second == e.accountName) } }
+                .groupBy { it.accountId ?: it.accountName }
+                .values.map { rows -> rows.fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit } }
+            val owed = yer.filter { it.signum() > 0 }.fold(BigDecimal.ZERO) { a, b -> a + b }
+            val due = yer.filter { it.signum() < 0 }.fold(BigDecimal.ZERO) { a, b -> a + b.abs() }
+            Surface(color = Color.White, tonalElevation = 3.dp) {
+                Text(
+                    "عليه: ${formatNumber(owed)}   له: ${formatNumber(due)}   الرصيد: ${formatNumber(owed - due)} YER",
+                    color = MeyarGreen, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().padding(14.dp)
+                )
+            }
+        }, floatingActionButton = { FloatingActionButton(onClick = { showAdd = true }, containerColor = MeyarGreen) { Text("＋", fontSize = 26.sp) } }) { padding ->
         if (visibleAccounts.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text(if (search.isBlank()) "لا توجد حسابات بعد" else "لا توجد حسابات مطابقة")
@@ -1164,45 +1180,81 @@ private fun AccountsScreen(
                     )
                 }
                 items(visibleAccounts) { account ->
+                    val mine = allEntries.filter {
+                        it.accountId == account.syncId ||
+                            (it.accountId == null && it.accountName == account.name &&
+                                allAccounts.count { row -> row.name == account.name } == 1)
+                    }
+                    val balances = mine.groupBy { it.currency }
+                        .mapValues { (_, rows) -> rows.fold(BigDecimal.ZERO) { sum, e -> sum + e.debit - e.credit } }
+                        .toMutableMap()
+                    if (account.openingBalance.signum() != 0) {
+                        balances["YER"] = (balances["YER"] ?: BigDecimal.ZERO) + account.openingBalance
+                    }
+                    balances.entries.removeAll { it.value.signum() == 0 }
                     Card(
                         onClick = { selectedAccountId = account.id },
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = Color.White)
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(account.name, fontWeight = FontWeight.Bold)
-                            Text("${account.type}  •  ${account.phone}", color = Color.Gray, fontSize = 13.sp)
-                            Text("الرصيد الافتتاحي: ${formatNumber(account.openingBalance)}", color = MeyarGreen)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(
-                                    enabled = account.phone.isNotBlank(),
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:${account.phone}"))
-                                        context.startActivity(intent)
-                                    }
-                                ) { Text("الاتصال") }
-                                TextButton(
-                                    onClick = {
-                                        openAccountMessageComposer(
-                                            context,
-                                            account.phone,
-                                            account.name,
-                                            account.messageMethod
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text(account.name, fontWeight = FontWeight.Bold)
+                                    Text("سقف المديونية: ${formatNumber(account.creditLimit)}", color = Color.Gray, fontSize = 12.sp)
+                                    Text(account.phone, color = Color.Gray, fontSize = 13.sp)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (balances.isEmpty()) Text("0", color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
+                                    balances.forEach { (cur, v) ->
+                                        Text(
+                                            "${formatNumber(v.abs())} $cur ${if (v.signum() > 0) "عليه" else "له"}",
+                                            color = if (v.signum() > 0) Color(0xFFC62828) else MeyarGreen,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
-                                ) { Text("رسالة") }
-                                TextButton(
-                                    onClick = {
-                                        editingAccount = account
-                                        showAdd = true
-                                    }
-                                ) { Text("تعديل") }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { editingAccount = account; showAdd = true }) { Text("✎ تعديل", color = MeyarGreen) }
+                                TextButton(onClick = {
+                                    openAccountMessageComposer(context, account.phone, account.name, account.messageMethod)
+                                }) { Text("✉ رسالة", color = MeyarGreen) }
+                                TextButton(enabled = account.phone.isNotBlank(), onClick = {
+                                    context.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:${account.phone}")))
+                                }) { Text("☎ اتصال", color = MeyarGreen) }
+                                TextButton(onClick = { deleting = account }) { Text("🗑 حذف", color = Color(0xFFC62828)) }
+                                Spacer(Modifier.weight(1f))
+                                Text("${mine.size} عملية", color = Color.Gray, fontSize = 12.sp)
                             }
                         }
                     }
                 }
             }
         }
+    }
+    deleting?.let { account ->
+        val count = allEntries.count { it.accountId == account.syncId || (it.accountId == null && it.accountName == account.name) }
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("حذف ${account.name}؟") },
+            text = { Text(if (count > 0) "لا يمكن حذف حساب عليه $count عملية. احذف عملياته أولاً." else "سيتم حذف الحساب نهائياً من القائمة.") },
+            confirmButton = {
+                if (count == 0) TextButton(onClick = {
+                    deleting = null
+                    if (LicenseVerifier.requireWriteAccess(context)) scope.launch {
+                        db.accountingDao().upsertAccount(
+                            account.copy(
+                                deleted = true,
+                                updatedAt = System.currentTimeMillis(),
+                                deviceId = com.meyarpro.app.cloud.DeviceIdentity.get(context)
+                            )
+                        )
+                    }
+                }) { Text("حذف", color = Color.Red) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(if (count > 0) "حسناً" else "إلغاء") } }
+        )
     }
     if (showAdd) AccountDialog(
         onDismiss = { showAdd = false; editingAccount = null },
@@ -1373,6 +1425,11 @@ private fun AccountDialog(
         }
     }
 
+    val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) contactPicker.launch(null)
+        else android.widget.Toast.makeText(context, "اسمح للتطبيق بالوصول لجهات الاتصال من إعدادات الجوال", android.widget.Toast.LENGTH_LONG).show()
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1405,7 +1462,13 @@ private fun AccountDialog(
                             )
                             TextButton(
                                 enabled = existingAccount == null,
-                                onClick = { contactPicker.launch(null) },
+                                onClick = {
+                                    if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                        contactPicker.launch(null)
+                                    } else {
+                                        contactsPermission.launch(android.Manifest.permission.READ_CONTACTS)
+                                    }
+                                },
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) { Text("♙", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary) }
                         }
