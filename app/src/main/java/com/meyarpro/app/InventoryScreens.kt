@@ -1,24 +1,37 @@
 package com.meyarpro.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -55,7 +68,7 @@ import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import com.meyarpro.app.data.Money
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ItemsScreen(db: MeyarDatabase, onBack: () -> Unit, openAddItem: Boolean = false) {
     val context = LocalContext.current
@@ -64,55 +77,174 @@ fun ItemsScreen(db: MeyarDatabase, onBack: () -> Unit, openAddItem: Boolean = fa
     val movements by dao.observeStockMovements().collectAsState(initial = emptyList())
     var showAdd by remember { mutableStateOf(openAddItem) }
     var editingItem by remember { mutableStateOf<ItemEntity?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val scope = rememberCoroutineScope()
     val visibleItems = items.filter {
         search.isBlank() || it.name.contains(search.trim(), true) || it.barcode.contains(search.trim(), true)
     }
+    val allSelected = visibleItems.isNotEmpty() && visibleItems.all { it.id in selectedIds }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("الأصناف") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+            MeyarScreenTopBar(
+                title = "الأصناف",
+                onBack = onBack,
+                onSearchClick = { showSearch = !showSearch },
+                onPrintClick = {
+                    val rows = visibleItems.map { item ->
+                        val available = movements.filter { it.itemId == item.id && !it.deleted }.sumOf { it.quantity }
+                        item.name to "مفرق: ${item.retailPrice} • المتوفر: $available ${item.baseUnit}"
+                    }
+                    printHtmlDocument(context, "الأصناف", documentHtml("قائمة الأصناف", rows))
+                }
+            )
+        },
+        bottomBar = {
+            BottomSummaryBar(
+                owed = BigDecimal.ZERO,
+                due = BigDecimal.ZERO,
+                customSummaryText = "عدد الأصناف : ${visibleItems.size}",
+                trailingActionIcon = AppIcons.Add,
+                trailingActionDescription = "إضافة صنف",
+                onTrailingActionClick = { editingItem = null; showAdd = true },
+                menuContent = { expanded, onDismiss ->
+                    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+                        DropdownMenuItem(text = { Text("إضافة صنف") }, onClick = { onDismiss(); editingItem = null; showAdd = true })
+                        DropdownMenuItem(text = { Text("تحديد الكل") }, onClick = {
+                            onDismiss()
+                            selectedIds = visibleItems.map { it.id }.toSet()
+                        })
+                    }
+                }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }) { Text("＋", fontSize = 26.sp) }
+            FloatingActionButton(
+                onClick = { editingItem = null; showAdd = true },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Icon(imageVector = AppIcons.Add, contentDescription = "إضافة صنف", modifier = Modifier.size(28.dp))
+            }
         }
     ) { padding ->
-        if (visibleItems.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text(if (search.isBlank()) "لا توجد أصناف بعد" else "لا توجد أصناف مطابقة", color = Color.Gray)
+        Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
+            if (showSearch) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("ابحث بالاسم أو الباركود") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    singleLine = true
+                )
             }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    OutlinedTextField(
-                        value = search,
-                        onValueChange = { search = it },
-                        label = { Text("ابحث بالاسم أو الباركود") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+            if (selectedIds.isNotEmpty()) {
+                SelectionActionBar(
+                    selectedCount = selectedIds.size,
+                    allSelected = allSelected,
+                    onToggleSelectAll = {
+                        selectedIds = if (allSelected) {
+                            selectedIds - visibleItems.map { it.id }.toSet()
+                        } else {
+                            selectedIds + visibleItems.map { it.id }.toSet()
+                        }
+                    },
+                    onMessageOrShare = {
+                        val chosen = visibleItems.filter { it.id in selectedIds }
+                        shareText(context, "الأصناف المحددة", chosen.joinToString("\n") { "${it.name} — مفرق: ${it.retailPrice} ${it.currency}" })
+                    },
+                    onPrint = {
+                        val rows = visibleItems.filter { it.id in selectedIds }.map { item ->
+                            item.name to "مفرق: ${item.retailPrice} • جملة: ${item.wholesalePrice} ${item.currency}"
+                        }
+                        printHtmlDocument(context, "الأصناف المحددة", documentHtml("الأصناف المحددة", rows))
+                    },
+                    onClose = { selectedIds = emptySet() }
+                )
+            }
+            if (visibleItems.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (search.isBlank()) "لا توجد أصناف بعد" else "لا توجد أصناف مطابقة",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                items(visibleItems) { item ->
-                    val available = movements.filter { it.itemId == item.id && !it.deleted }.sumOf { it.quantity }
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name, fontWeight = FontWeight.Bold)
-                                Text("الباركود: ${item.barcode.ifBlank { "غير محدد" }}", color = Color.Gray)
-                                Text("مفرق: ${item.retailPrice}  •  جملة: ${item.wholesalePrice} ${item.currency}")
-                                Text("المتوفر: $available ${item.baseUnit}")
-                                if (item.minStock > 0 && available <= item.minStock) {
-                                    Text("وصل المخزون إلى الحد الأدنى (${item.minStock})", color = Color(0xFFB54735))
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp)
+                ) {
+                    items(visibleItems, key = { it.id }) { item ->
+                        val available = movements.filter { it.itemId == item.id && !it.deleted }.sumOf { it.quantity }
+                        val isSelected = item.id in selectedIds
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectedIds.isNotEmpty()) {
+                                            selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                        } else {
+                                            editingItem = item
+                                            showAdd = true
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    }
+                                ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+                            ),
+                            border = if (isSelected) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        item.name,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                    Text(
+                                        "الباركود: ${item.barcode.ifBlank { "غير محدد" }}",
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        "مفرق: ${item.retailPrice}  •  جملة: ${item.wholesalePrice} ${item.currency}",
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        "المتوفر: $available ${item.baseUnit}",
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (item.minStock > 0 && available <= item.minStock) {
+                                        Text(
+                                            "وصل المخزون إلى الحد الأدنى (${item.minStock})",
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else DebitColor,
+                                            fontSize = 11.sp
+                                        )
+                                    }
                                 }
+                                Icon(
+                                    imageVector = AppIcons.Edit,
+                                    contentDescription = "تعديل",
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                            TextButton(onClick = { editingItem = item; showAdd = true }) { Text("تعديل") }
                         }
                     }
                 }
@@ -200,7 +332,7 @@ private fun AddItemFields(existingItem: ItemEntity? = null, onSave: (ItemEntity)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun WarehousesScreen(db: MeyarDatabase, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -209,37 +341,138 @@ fun WarehousesScreen(db: MeyarDatabase, onBack: () -> Unit) {
     val movements by dao.observeStockMovements().collectAsState(initial = emptyList())
     var showAdd by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val scope = rememberCoroutineScope()
+
+    val visibleWarehouses = warehouses.filter {
+        search.isBlank() || it.name.contains(search.trim(), true)
+    }
+    val allSelected = visibleWarehouses.isNotEmpty() && visibleWarehouses.all { it.id in selectedIds }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("المخازن والجرد") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+            MeyarScreenTopBar(
+                title = "المخازن والجرد",
+                onBack = onBack,
+                onSearchClick = { showSearch = !showSearch },
+                onPrintClick = {
+                    val rows = visibleWarehouses.map { w -> w.name to "مخزن" }
+                    printHtmlDocument(context, "المخازن", documentHtml("قائمة المخازن", rows))
+                }
+            )
+        },
+        bottomBar = {
+            BottomSummaryBar(
+                owed = BigDecimal.ZERO,
+                due = BigDecimal.ZERO,
+                customSummaryText = "المخازن : ${visibleWarehouses.size}   •   الحركات : ${movements.size}",
+                trailingActionIcon = AppIcons.Add,
+                trailingActionDescription = "إضافة مخزن",
+                onTrailingActionClick = { showAdd = true },
+                menuContent = { expanded, onDismiss ->
+                    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+                        DropdownMenuItem(text = { Text("إضافة مخزن") }, onClick = { onDismiss(); showAdd = true })
+                        DropdownMenuItem(text = { Text("تحديد الكل") }, onClick = {
+                            onDismiss()
+                            selectedIds = visibleWarehouses.map { it.id }.toSet()
+                        })
+                    }
+                }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }) { Text("＋", fontSize = 26.sp) }
+            FloatingActionButton(
+                onClick = { showAdd = true },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Icon(imageVector = AppIcons.Add, contentDescription = "إضافة مخزن", modifier = Modifier.size(28.dp))
+            }
         }
     ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item { Text("المخازن", fontWeight = FontWeight.Bold) }
-            if (warehouses.isEmpty()) item { Text("لا توجد مخازن بعد", color = Color.Gray) }
-            items(warehouses) { warehouse ->
-                Card(Modifier.fillMaxWidth()) {
-                    Text(warehouse.name, Modifier.padding(14.dp), fontWeight = FontWeight.Bold)
-                }
+        Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
+            if (showSearch) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("ابحث باسم المخزن") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    singleLine = true
+                )
             }
-            item { Text("الحركات المخزنية", fontWeight = FontWeight.Bold) }
-            if (movements.isEmpty()) item { Text("لا توجد حركة مخزنية", color = Color.Gray) }
-            items(movements) { movement ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(movement.kind, fontWeight = FontWeight.Bold)
-                        Text("الكمية: ${movement.quantity}  •  التكلفة: ${movement.unitCost}")
+            if (selectedIds.isNotEmpty()) {
+                SelectionActionBar(
+                    selectedCount = selectedIds.size,
+                    allSelected = allSelected,
+                    onToggleSelectAll = {
+                        selectedIds = if (allSelected) {
+                            selectedIds - visibleWarehouses.map { it.id }.toSet()
+                        } else {
+                            selectedIds + visibleWarehouses.map { it.id }.toSet()
+                        }
+                    },
+                    onMessageOrShare = {
+                        val chosen = visibleWarehouses.filter { it.id in selectedIds }
+                        shareText(context, "المخازن المحددة", chosen.joinToString("\n") { it.name })
+                    },
+                    onPrint = {
+                        val rows = visibleWarehouses.filter { it.id in selectedIds }.map { it.name to "مخزن" }
+                        printHtmlDocument(context, "المخازن المحددة", documentHtml("المخازن المحددة", rows))
+                    },
+                    onClose = { selectedIds = emptySet() }
+                )
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp)
+            ) {
+                item { Text("المخازن", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
+                if (visibleWarehouses.isEmpty()) item { Text("لا توجد مخازن بعد", color = Color.Gray) }
+                items(visibleWarehouses, key = { it.id }) { warehouse ->
+                    val isSelected = warehouse.id in selectedIds
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = {
+                                    if (selectedIds.isNotEmpty()) {
+                                        selectedIds = if (isSelected) selectedIds - warehouse.id else selectedIds + warehouse.id
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedIds = if (isSelected) selectedIds - warehouse.id else selectedIds + warehouse.id
+                                }
+                            ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+                        ),
+                        border = if (isSelected) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                    ) {
+                        Text(
+                            warehouse.name,
+                            Modifier.padding(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                item { Text("الحركات المخزنية", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
+                if (movements.isEmpty()) item { Text("لا توجد حركة مخزنية", color = Color.Gray) }
+                items(movements) { movement ->
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(movement.kind, fontWeight = FontWeight.Bold)
+                            Text("الكمية: ${movement.quantity}  •  التكلفة: ${movement.unitCost}")
+                        }
                     }
                 }
             }
@@ -270,7 +503,7 @@ fun WarehousesScreen(db: MeyarDatabase, onBack: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun InvoicesScreen(db: MeyarDatabase, onBack: () -> Unit, openNewInvoice: Boolean = false) {
     val context = LocalContext.current
@@ -286,6 +519,14 @@ fun InvoicesScreen(db: MeyarDatabase, onBack: () -> Unit, openNewInvoice: Boolea
     var tab by remember { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(openNewInvoice) }
     var selectedInvoiceId by remember { mutableStateOf<Long?>(null) }
+    var period by remember { mutableStateOf("الكل") }
+    var offset by remember { mutableStateOf(0) }
+    var customFrom by remember { mutableStateOf<Long?>(null) }
+    var customTo by remember { mutableStateOf<Long?>(null) }
+    var showFilters by remember { mutableStateOf(true) }
+    var showSearch by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     val selectedInvoice = invoices.firstOrNull { it.id == selectedInvoiceId }
     if (selectedInvoice != null) {
@@ -293,34 +534,163 @@ fun InvoicesScreen(db: MeyarDatabase, onBack: () -> Unit, openNewInvoice: Boolea
         return
     }
 
+    val displayRange = computeDisplayDateRange(period, offset, customFrom, customTo)
+    val filterByDate = period != "الكل" || customFrom != null || customTo != null
+    val visibleInvoices = invoices.filter { inv ->
+        val matchesDate = !filterByDate || inv.dateMillis in displayRange.first..displayRange.second
+        val term = search.trim()
+        val matchesSearch = term.isBlank() ||
+            inv.partyName.contains(term, true) ||
+            inv.type.contains(term, true) ||
+            inv.id.toString().contains(term)
+        matchesDate && matchesSearch
+    }
+    val allSelected = visibleInvoices.isNotEmpty() && visibleInvoices.all { it.id in selectedIds }
+    val totalAmount = visibleInvoices.fold(BigDecimal.ZERO) { sum, inv -> sum + inv.total }
+    val totalPaid = visibleInvoices.fold(BigDecimal.ZERO) { sum, inv -> sum + inv.paidAmount }
+
+    @Composable
+    fun InvoicesSelectionBar() {
+        SelectionActionBar(
+            selectedCount = selectedIds.size,
+            allSelected = allSelected,
+            onToggleSelectAll = {
+                selectedIds = if (allSelected) {
+                    selectedIds - visibleInvoices.map { it.id }.toSet()
+                } else {
+                    selectedIds + visibleInvoices.map { it.id }.toSet()
+                }
+            },
+            onDelete = {
+                if (LicenseVerifier.requireWriteAccess(context)) {
+                    scope.launch {
+                        visibleInvoices.filter { it.id in selectedIds }.forEach { inv ->
+                            dao.moveInvoiceToTrash(inv.id, DeviceIdentity.get(context))
+                        }
+                        selectedIds = emptySet()
+                    }
+                }
+            },
+            onMessageOrShare = {
+                val chosen = visibleInvoices.filter { it.id in selectedIds }
+                shareText(context, "الفواتير المحددة", chosen.joinToString("\n") { "${it.type} #${it.id} — ${it.partyName}: ${formatAmountEn(it.total)} ${it.currency}" })
+            },
+            onPrint = {
+                val rows = visibleInvoices.filter { it.id in selectedIds }.map {
+                    "${it.type} #${it.id} • ${it.partyName.ifBlank { "عميل نقدي" }}" to "${formatAmountEn(it.total)} ${it.currency}"
+                }
+                printHtmlDocument(context, "الفواتير المحددة", documentHtml("الفواتير المحددة", rows))
+            },
+            onClose = { selectedIds = emptySet() }
+        )
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("الفواتير والكاشير") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+            MeyarScreenTopBar(
+                title = "الفواتير والكاشير",
+                onBack = onBack,
+                onSearchClick = { showSearch = !showSearch },
+                onPrintClick = {
+                    val rows = visibleInvoices.map {
+                        "${it.type} #${it.id} • ${it.partyName.ifBlank { "عميل نقدي" }}" to "${formatAmountEn(it.total)} ${it.currency}"
+                    }
+                    printHtmlDocument(context, "الفواتير", documentHtml("قائمة الفواتير", rows))
+                },
+                onFilterClick = { showFilters = !showFilters }
             )
+        },
+        bottomBar = {
+            if (tab == 0) {
+                BottomSummaryBar(
+                    owed = totalAmount,
+                    due = totalPaid,
+                    customSummaryText = "الإجمالي : ${formatAmountEn(totalAmount)}   المدفوع : ${formatAmountEn(totalPaid)}   المتبقي : ${formatAmountEn(totalAmount - totalPaid)}",
+                    trailingActionIcon = AppIcons.Add,
+                    trailingActionDescription = "فاتورة جديدة",
+                    onTrailingActionClick = { showAdd = true },
+                    menuContent = { expanded, onDismiss ->
+                        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+                            DropdownMenuItem(text = { Text("فاتورة جديدة") }, onClick = { onDismiss(); showAdd = true })
+                            DropdownMenuItem(text = { Text("تحديد الكل") }, onClick = {
+                                onDismiss()
+                                selectedIds = visibleInvoices.map { it.id }.toSet()
+                            })
+                        }
+                    }
+                )
+            }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("الفواتير") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("الكاشير") })
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("السلة") })
             }
             if (tab == 0) {
-                LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { TextButton(onClick = { showAdd = true }) { Text("＋ فاتورة جديدة") } }
-                    if (invoices.isEmpty()) item { Text("لا توجد فواتير بعد", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color.Gray) }
-                    items(invoices) { invoice ->
-                        InvoiceCard(
-                            invoice = invoice,
-                            onClick = { selectedInvoiceId = invoice.id },
-                            onTrash = {
-                                if (LicenseVerifier.requireWriteAccess(context)) {
-                                    scope.launch { dao.moveInvoiceToTrash(invoice.id, DeviceIdentity.get(context)) }
+                if (showSearch) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("ابحث برقم الفاتورة أو الاسم أو النوع") },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        singleLine = true
+                    )
+                }
+                if (showFilters) {
+                    Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
+                        Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PeriodRadioRow(
+                                selectedPeriod = period,
+                                onSelect = { period = it; offset = 0; customFrom = null; customTo = null }
+                            )
+                            if (selectedIds.isNotEmpty()) InvoicesSelectionBar()
+                            DateRangeBar(
+                                fromMillis = displayRange.first,
+                                toMillis = displayRange.second,
+                                onPickFrom = { showDatePicker(context, displayRange.first, false) { customFrom = it } },
+                                onPickTo = { showDatePicker(context, displayRange.second, true) { customTo = it } },
+                                onPrevPeriod = { if (period == "الكل") period = "شهري"; customFrom = null; customTo = null; offset -= 1 },
+                                onNextPeriod = { if (period == "الكل") period = "شهري"; customFrom = null; customTo = null; offset += 1 }
+                            )
+                        }
+                    }
+                } else if (selectedIds.isNotEmpty()) {
+                    InvoicesSelectionBar()
+                }
+                if (visibleInvoices.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("لا توجد فواتير بعد", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
+                    ) {
+                        items(visibleInvoices, key = { it.id }) { invoice ->
+                            val isSelected = invoice.id in selectedIds
+                            InvoiceCard(
+                                invoice = invoice,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (selectedIds.isNotEmpty()) {
+                                        selectedIds = if (isSelected) selectedIds - invoice.id else selectedIds + invoice.id
+                                    } else {
+                                        selectedInvoiceId = invoice.id
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedIds = if (isSelected) selectedIds - invoice.id else selectedIds + invoice.id
+                                },
+                                onTrash = {
+                                    if (LicenseVerifier.requireWriteAccess(context)) {
+                                        scope.launch { dao.moveInvoiceToTrash(invoice.id, DeviceIdentity.get(context)) }
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             } else if (tab == 1) {
@@ -373,16 +743,51 @@ fun InvoicesScreen(db: MeyarDatabase, onBack: () -> Unit, openNewInvoice: Boolea
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun InvoiceCard(invoice: InvoiceEntity, onClick: () -> Unit, onTrash: () -> Unit) {
+private fun InvoiceCard(
+    invoice: InvoiceEntity,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onTrash: () -> Unit
+) {
     val context = LocalContext.current
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(invoice.type, fontWeight = FontWeight.Bold)
-                Text(invoice.partyName.ifBlank { "عميل نقدي" }, color = Color.Gray)
-                Text("الإجمالي: ${invoice.total} ${invoice.currency}  •  المدفوع: ${invoice.paidAmount}")
-                Row {
+    val bgColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+    val mainText = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val subText = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = bgColor),
+        border = if (isSelected) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "${invoice.type} #${invoice.id}",
+                    color = mainText,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    "${formatAmountEn(invoice.total)} ${currencyShortSuffix(invoice.currency)}",
+                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else DebitColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+            Text(
+                "${invoice.partyName.ifBlank { "عميل نقدي" }}  •  المدفوع: ${formatAmountEn(invoice.paidAmount)}",
+                color = subText,
+                fontSize = 11.sp
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDateTimeEn(invoice.dateMillis), color = subText, fontSize = 10.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {
                         printHtmlDocument(
                             context,
@@ -392,7 +797,7 @@ private fun InvoiceCard(invoice: InvoiceEntity, onClick: () -> Unit, onTrash: ()
                                 listOf(
                                     "رقم الفاتورة" to invoice.id.toString(),
                                     "الطرف" to invoice.partyName.ifBlank { "عميل نقدي" },
-                                    "التاريخ" to java.text.DateFormat.getDateTimeInstance().format(java.util.Date(invoice.dateMillis)),
+                                    "التاريخ" to formatDateTimeEn(invoice.dateMillis),
                                     "الإجمالي قبل الخصم" to invoice.subtotal.toString(),
                                     "الخصم" to invoice.discountAmount.toString(),
                                     "الضريبة" to invoice.taxAmount.toString(),
@@ -401,17 +806,19 @@ private fun InvoiceCard(invoice: InvoiceEntity, onClick: () -> Unit, onTrash: ()
                                 )
                             )
                         )
-                    }) { Text("طباعة / PDF") }
+                    }) { Text("PDF", color = iconTint, fontSize = 11.sp) }
                     TextButton(onClick = {
                         shareText(
                             context,
                             "فاتورة ${invoice.id}",
                             "${invoice.type}\nالطرف: ${invoice.partyName}\nالإجمالي: ${invoice.total}\nالمدفوع: ${invoice.paidAmount}"
                         )
-                    }) { Text("مشاركة") }
+                    }) { Text("مشاركة", color = iconTint, fontSize = 11.sp) }
+                    TextButton(onClick = onTrash) {
+                        Text("حذف", color = if (isSelected) MaterialTheme.colorScheme.onPrimary else DebitColor, fontSize = 11.sp)
+                    }
                 }
             }
-            TextButton(onClick = onTrash) { Text("حذف") }
         }
     }
 }
