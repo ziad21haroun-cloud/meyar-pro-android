@@ -11,18 +11,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val MeyarFontFamily = FontFamily(
-    Font(R.font.ibm_plex_sans_arabic_regular, FontWeight.Normal),
-    Font(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
-    Font(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
-    Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold)
-)
+internal val MeyarFontFamily = FontFamily.Default
 
 internal val MeyarTypography = Typography(
     displaySmall = TextStyle(fontFamily = MeyarFontFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 38.sp),
