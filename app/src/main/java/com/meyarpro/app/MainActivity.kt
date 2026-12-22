@@ -1,6 +1,16 @@
 package com.meyarpro.app
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import android.os.Bundle
 import android.os.Build
 import android.os.CancellationSignal
@@ -214,38 +224,30 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val themeSettings = getSharedPreferences("meyar_settings", MODE_PRIVATE)
-            val themeMode = themeSettings.getString("theme_mode", "أخضر") ?: "أخضر"
-            val (primary, secondary, background) = when (themeMode) {
-                "أزرق" -> Triple(Color(0xFF315F8B), Color(0xFF4F7EA8), Color(0xFFF4F7FA))
-                "بنفسجي" -> Triple(Color(0xFF6650A4), Color(0xFF8069BE), Color(0xFFF7F5FB))
-                else -> Triple(MeyarGreen, Color(0xFF3B806D), PageBackground)
-            }
-            val isDark = themeMode == "داكن"
-            val colorScheme = if (isDark) {
-                darkColorScheme(
-                    primary = Color(0xFF71C7AC),
-                    secondary = Color(0xFF55A78F),
-                    background = Color(0xFF111816),
-                    surface = Color(0xFF1A2421)
-                )
-            } else {
-                lightColorScheme(
-                    primary = primary,
-                    onPrimary = Color.White,
-                    secondary = secondary,
-                    background = background,
-                    surface = Color.White
-                )
+            var themeMode by remember {
+                mutableStateOf(themeSettings.getString("theme_mode", "أخضر") ?: "أخضر")
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                MaterialTheme(colorScheme = colorScheme, shapes = androidx.compose.material3.Shapes(
-                    extraSmall = RoundedCornerShape(8.dp),
-                    small = RoundedCornerShape(12.dp),
-                    medium = RoundedCornerShape(16.dp),
-                    large = RoundedCornerShape(22.dp),
-                    extraLarge = RoundedCornerShape(28.dp)
-                )) {
-                    MeyarApp(db)
+                MeyarTheme(themeMode = themeMode) {
+                    val isDark = themeMode == "داكن" ||
+                        (themeMode == "تلقائي" && androidx.compose.foundation.isSystemInDarkTheme())
+                    androidx.compose.runtime.SideEffect {
+                        val barColor = if (isDark) android.graphics.Color.parseColor("#0E1513")
+                        else android.graphics.Color.parseColor("#F4F7F6")
+                        @Suppress("DEPRECATION")
+                        window.statusBarColor = barColor
+                        @Suppress("DEPRECATION")
+                        window.navigationBarColor = barColor
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            val flags = window.decorView.systemUiVisibility
+                            window.decorView.systemUiVisibility = if (isDark) {
+                                flags and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+                            } else {
+                                flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            }
+                        }
+                    }
+                    MeyarApp(db = db, onThemeChanged = { themeMode = it })
                 }
             }
         }
@@ -274,8 +276,13 @@ private val drawerSections = listOf(
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
+private fun parentScreenFor(screen: String): String = when (screen) {
+    "الفروع والموظفون" -> "الإعدادات"
+    else -> "الرئيسية"
+}
+
 @Composable
-private fun MeyarApp(db: MeyarDatabase) {
+private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
     var screen by remember { mutableStateOf("الرئيسية") }
     val context = LocalContext.current
     var showSplash by remember { mutableStateOf(true) }
@@ -305,20 +312,27 @@ private fun MeyarApp(db: MeyarDatabase) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+    BackHandler(enabled = hasEntered && !isLocked && !showSplash && !drawerState.isOpen && screen != "الرئيسية") {
+        screen = parentScreenFor(screen)
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = hasEntered && !isLocked && !showSplash,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(310.dp), drawerContainerColor = Color.White) {
+            ModalDrawerSheet(modifier = Modifier.width(310.dp), drawerContainerColor = MaterialTheme.colorScheme.surface) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Image(painterResource(R.drawable.ic_meyar_logo), null, Modifier.size(52.dp))
-                    Column { Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 19.sp); Text("الإصدار 1.0.0", color = Color.Gray, fontSize = 12.sp) }
+                    Column { Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 19.sp); Text("الإصدار 1.0.0", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
                 }
                 LazyColumn {
                     drawerSections.forEach { section ->
                         item { Text(section.title, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = MeyarGreen, fontWeight = FontWeight.Bold) }
                         section.items.forEach { label -> item {
-                            NavigationDrawerItem(label = { Text(label) }, selected = false, onClick = {
+                            NavigationDrawerItem(icon = { Icon(MeyarIcons.forDrawerItem(label), contentDescription = null, modifier = Modifier.size(20.dp)) }, label = { Text(label) }, selected = screen == label, onClick = {
                                 if (label == "مشاركة التطبيق") {
                                     shareApplicationLink(context)
                                     scope.launch { drawerState.close() }
@@ -351,7 +365,7 @@ private fun MeyarApp(db: MeyarDatabase) {
                                 scope.launch { drawerState.close() }
                             }, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
                         } }
-                        item { Divider(Modifier.padding(vertical = 6.dp)) }
+                        item { HorizontalDivider(Modifier.padding(vertical = 6.dp)) }
                     }
                 }
             }
@@ -369,14 +383,27 @@ private fun MeyarApp(db: MeyarDatabase) {
                 }
             )
             !hasEntered -> {
-            WelcomeScreen(onEnter = {
-                context.getSharedPreferences("meyar_app", android.content.Context.MODE_PRIVATE)
-                    .edit().putBoolean("entered", true).apply()
-                hasEntered = true
-            })
+                OnboardingScreen(
+                    db = db,
+                    onFinish = {
+                        context.getSharedPreferences("meyar_app", android.content.Context.MODE_PRIVATE)
+                            .edit().putBoolean("entered", true).apply()
+                        hasEntered = true
+                    }
+                )
             }
             else -> {
-            when (screen) {
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val forward = targetState != "الرئيسية"
+                    val offset = if (forward) { full: Int -> -full / 10 } else { full: Int -> full / 10 }
+                    (fadeIn(tween(220)) + slideInHorizontally(tween(220), offset)) togetherWith
+                        (fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { full -> -offset(full) })
+                },
+                label = "meyar_screen_transition"
+            ) { currentScreen ->
+            when (currentScreen) {
             "الرئيسية" -> MeyarHome(onMenu = { scope.launch { drawerState.open() } }, onNavigate = { screen = it }, db = db)
             "لوحة المعلومات" -> ProfessionalDashboard(db, onBack = { screen = "الرئيسية" })
             "الفروع والموظفون" -> BranchesAndRolesScreen(db, onBack = { screen = "الإعدادات" })
@@ -389,8 +416,8 @@ private fun MeyarApp(db: MeyarDatabase) {
             "الموردون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "مورد", onNavigate = { screen = it })
             "الموظفون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "موظف", onNavigate = { screen = it })
             "الديون" -> AccountsScreen(db, onBack = { screen = "الرئيسية" }, accountType = "الديون", onNavigate = { screen = it })
-            "سند جديد", "سند قبض", "سند صرف" -> VoucherScreen(db, if (screen == "سند صرف") "سند صرف" else "سند قبض", onBack = { screen = "الرئيسية" })
-            "حوالة جديدة", "صرف عملات" -> TransferScreen(db, screen, onBack = { screen = "الرئيسية" })
+            "سند جديد", "سند قبض", "سند صرف" -> VoucherScreen(db, if (currentScreen == "سند صرف") "سند صرف" else "سند قبض", onBack = { screen = "الرئيسية" })
+            "حوالة جديدة", "صرف عملات" -> TransferScreen(db, currentScreen, onBack = { screen = "الرئيسية" })
             "قيود يومية" -> JournalScreen(db, onBack = { screen = "الرئيسية" })
             "الحركة اليومية" -> MovementScreen(db, onBack = { screen = "الرئيسية" })
             "كشف حساب" -> StatementScreen(db, onBack = { screen = "الرئيسية" })
@@ -408,6 +435,7 @@ private fun MeyarApp(db: MeyarDatabase) {
             "الإعدادات" -> SettingsScreen(
                 onBack = { screen = "الرئيسية" },
                 onNavigate = { screen = it },
+                onThemeChanged = onThemeChanged,
                 onLockSettingsChanged = {
                     appLockEnabled = AppLockSettings.isEnabled(context)
                     biometricEnabled = AppLockSettings.isBiometricEnabled(context)
@@ -422,7 +450,8 @@ private fun MeyarApp(db: MeyarDatabase) {
             "سياسة الخصوصية" -> PolicyScreen("سياسة الخصوصية", onBack = { screen = "الرئيسية" })
             "شروط الخدمة" -> PolicyScreen("شروط الخدمة", onBack = { screen = "الرئيسية" })
             "مقترحات" -> ContactScreen(onBack = { screen = "الرئيسية" }, suggestions = true)
-                else -> SimpleScreen(screen, db = db, onBack = { screen = "الرئيسية" })
+                else -> SimpleScreen(currentScreen, db = db, onBack = { screen = "الرئيسية" })
+            }
             }
             }
         }
@@ -454,30 +483,25 @@ private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: Meya
         }) > 0.0
     }
 
+    val (warnBg, warnFg) = warningBannerColors()
     Scaffold(
-        containerColor = PageBackground,
-        topBar = { TopAppBar(title = { Text("معيار برو", fontWeight = FontWeight.Bold) }, navigationIcon = { IconButton(onClick = onMenu) { Text("☰", fontSize = 22.sp) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White), actions = {
-            listOf("＋", "⟳", "🔔", "⌕").forEachIndexed { index, symbol ->
-                IconButton(onClick = {
-                    when (index) {
-                        0 -> dialog = "إضافة سريعة"
-                        1 -> onNavigate("الحساب السحابي")
-                        2 -> dialog = "الإشعارات"
-                        else -> onNavigate("البحث السريع")
-                    }
-                }) { Text(symbol, fontSize = 18.sp) }
-            }
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { TopAppBar(title = { Text("معيار برو", fontWeight = FontWeight.Bold) }, navigationIcon = { IconButton(onClick = onMenu) { Icon(MeyarIcons.Menu, contentDescription = "القائمة") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface), actions = {
+            IconButton(onClick = { dialog = "إضافة سريعة" }) { Icon(MeyarIcons.Add, contentDescription = "إضافة سريعة") }
+            IconButton(onClick = { onNavigate("الحساب السحابي") }) { Icon(MeyarIcons.CloudSync, contentDescription = "الحساب السحابي") }
+            IconButton(onClick = { dialog = "الإشعارات" }) { Icon(MeyarIcons.Bell, contentDescription = "الإشعارات") }
+            IconButton(onClick = { onNavigate("البحث السريع") }) { Icon(MeyarIcons.Search, contentDescription = "البحث السريع") }
         }) },
-        floatingActionButton = { FloatingActionButton(onClick = { dialog = "إضافة سريعة" }, containerColor = MeyarGreen, contentColor = Color.White) { Text("＋", fontSize = 28.sp) } }
+        floatingActionButton = { FloatingActionButton(onClick = { dialog = "إضافة سريعة" }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(MeyarIcons.Add, contentDescription = "إضافة سريعة") } }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)) {
             if (!licenseCanWrite) {
-                item { Card(onClick = { onNavigate("تفعيل التطبيق") }, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF0D8)), shape = RoundedCornerShape(14.dp)) { Text("!  لم يتم التفعيل حتى الآن", Modifier.padding(16.dp), color = Color(0xFF754600), fontWeight = FontWeight.Bold) } }
+                item { Card(onClick = { onNavigate("تفعيل التطبيق") }, colors = CardDefaults.cardColors(containerColor = warnBg), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon(MeyarIcons.Warning, contentDescription = null, tint = warnFg); Text("لم يتم التفعيل حتى الآن", color = warnFg, fontWeight = FontWeight.Bold) } } }
             }
             item { Text("الوصول السريع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             item { LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().height(252.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(quickActions) { action -> Card(onClick = {
                 if (action.title == "سند جديد") showVoucher = true else if (action.title == "حوالة جديدة") onNavigate("حوالة جديدة") else if (action.title == "صرف عملات") onNavigate("صرف عملات") else onNavigate(action.title)
-            }, modifier = Modifier.height(76.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) { Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { Text(action.symbol, color = MeyarGreen, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text(action.title, textAlign = TextAlign.Center, fontSize = 11.sp) } } } } }
+            }, modifier = Modifier.height(76.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) { Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) { Icon(MeyarIcons.forQuickAction(action.title), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp)); Text(action.title, textAlign = TextAlign.Center, fontSize = 11.sp, maxLines = 1) } } } } }
             item { Text("الأرصدة والحسابات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             item { LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().height(300.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(accountCards) { card -> AccountBalanceCard(card, accounts, entries) { onNavigate(if (card.title == "العملاء") "العملاء" else if (card.title == "الموردون") "الموردون" else if (card.title == "الموظفون") "الموظفون" else card.title) } } } }
             item {
@@ -486,8 +510,8 @@ private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: Meya
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("الإصدار 1.0.0", color = Color.Gray, fontSize = 12.sp)
-                    Text("  •  ", color = Color.Gray, fontSize = 12.sp)
+                    Text("الإصدار 1.0.0", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     Text(
                         "واتساب",
                         color = MeyarGreen,
@@ -504,13 +528,21 @@ private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: Meya
                             }
                         }
                     )
-                    Text("  •  ", color = Color.Gray, fontSize = 12.sp)
+                    Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     Text(
                         "تواصل معنا",
-                        color = MeyarGreen,
+                        color = MaterialTheme.colorScheme.primary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.clickable { onNavigate("تواصل معنا") }
+                    )
+                    Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    Text(
+                        "مقترحات",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { onNavigate("مقترحات") }
                     )
                 }
             }
@@ -745,7 +777,7 @@ private fun VoucherDialog(
                                         onClick = { search = "" },
                                         contentPadding = PaddingValues(0.dp),
                                         modifier = Modifier.size(32.dp)
-                                    ) { Text("×", fontSize = 17.sp, color = Color.Gray) }
+                                    ) { Text("×", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             },
                             singleLine = true,
@@ -779,14 +811,14 @@ private fun VoucherDialog(
                                     Column(Modifier.fillMaxWidth()) {
                                         Text(account.name, modifier = Modifier.fillMaxWidth())
                                         if (account.phone.isNotBlank()) {
-                                            Text(account.phone, modifier = Modifier.fillMaxWidth(), color = Color.Gray)
+                                            Text(account.phone, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
                             }
                         }
                     } else if (search.isNotBlank()) {
-                        Text("لا يوجد حساب مطابق", color = Color.Gray)
+                        Text("لا يوجد حساب مطابق", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -809,7 +841,7 @@ private fun VoucherDialog(
                                     showCalculator = true
                                 },
                                 modifier = Modifier.size(30.dp)
-                            ) { Text("⌗", fontSize = 15.sp, color = Color.Gray) }
+                            ) { Text("⌗", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             IconButton(
                                 onClick = {
                                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -822,7 +854,7 @@ private fun VoucherDialog(
                                         .onFailure { error = "الإدخال الصوتي غير متاح على هذا الجهاز" }
                                 },
                                 modifier = Modifier.size(30.dp)
-                            ) { Text("◖", fontSize = 15.sp, color = Color.Gray) }
+                            ) { Text("◖", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -911,7 +943,7 @@ private fun VoucherDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) { Text("إلغاء", color = Color.Gray) }
+            ) { Text("إلغاء", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     )
 
@@ -1119,20 +1151,20 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
         formattedValue.length > 11 -> 13.sp
         else -> 15.sp
     }
-    Card(onClick = onClick, modifier = Modifier.height(94.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+    Card(onClick = onClick, modifier = Modifier.height(94.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Text(card.symbol, color = MeyarGreen); Text("  ${card.title}") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon(MeyarIcons.forAccountCard(card.title), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)); Text(card.title, fontWeight = FontWeight.Medium) }
             Text(
                 formattedValue,
                 modifier = Modifier.fillMaxWidth(),
-                color = MeyarGreen,
+                color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
                 fontSize = valueFontSize,
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
-            Text("$count سجل", color = Color.Gray, fontSize = 11.sp)
+            Text("$count سجل", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
     }
 }
@@ -2047,7 +2079,7 @@ private fun AccountDialog(
                             ) { Text("♙", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary) }
                         }
                         if (existingAccount != null) {
-                            Text("اسم الحساب مرتبط بالحركات السابقة ولا يمكن تغييره هنا.", color = Color.Gray, fontSize = 11.sp)
+                            Text("اسم الحساب مرتبط بالحركات السابقة ولا يمكن تغييره هنا.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         }
                     }
                     item { AccountInput(phone, { phone = normalizeNumericInput(it) }, "رقم التلفون", keyboardType = KeyboardType.Phone) }
@@ -2055,7 +2087,7 @@ private fun AccountDialog(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("إضافة سقف مديونية", fontSize = 13.sp)
-                                Text("تحديد الحد الائتماني للحساب", color = Color.Gray, fontSize = 11.sp)
+                                Text("تحديد الحد الائتماني للحساب", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                             }
                             Switch(checked = creditLimitEnabled, onCheckedChange = { creditLimitEnabled = it })
                         }
@@ -2164,7 +2196,7 @@ private fun AccountDialog(
                 ) {
                     TextButton(onClick = { showExplanation = true }) { Text("شرح") }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("إلغاء", color = Color.Gray) }
+                    TextButton(onClick = onDismiss) { Text("إلغاء", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Button(
                         enabled = name.isNotBlank(),
                         shape = RoundedCornerShape(14.dp),
@@ -2571,7 +2603,7 @@ private fun AccountDetailsScreen(db: MeyarDatabase, account: AccountEntity, onBa
                 }
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("عرض الحركات مخفي من إعدادات الحسابات.", color = Color.Gray)
+                    Text("عرض الحركات مخفي من إعدادات الحسابات.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -2811,7 +2843,7 @@ private fun TransferScreen(db: MeyarDatabase, type: String, onBack: () -> Unit) 
     } else {
         sourceAmount
     }
-    Scaffold(topBar = { TopAppBar(title = { Text(if (isExchange) "صرف عملات" else "حوالة جديدة") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Scaffold(topBar = { TopAppBar(title = { Text(if (isExchange) "صرف عملات" else "حوالة جديدة") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { OutlinedTextField(source, { source = it }, label = { Text("من حساب أو صندوق") }, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(destination, { destination = it }, label = { Text("إلى حساب أو صندوق") }, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(amount, { amount = normalizeNumericInput(it) }, label = { Text("المبلغ ($currency)") }, modifier = Modifier.fillMaxWidth()) }
@@ -2932,15 +2964,15 @@ private fun JournalScreen(db: MeyarDatabase, onBack: () -> Unit) {
     val value = parseLocalizedDecimal(amount)
     val debitAccountRecord = accounts.singleOrNull { it.name == debitAccount.trim() }
     val creditAccountRecord = accounts.singleOrNull { it.name == creditAccount.trim() }
-    Scaffold(topBar = { TopAppBar(title = { Text("القيود اليومية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Scaffold(topBar = { TopAppBar(title = { Text("القيود اليومية") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }) { padding -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("قيد مزدوج: مدين = دائن", color = MeyarGreen, fontWeight = FontWeight.Bold) }
         item { OutlinedTextField(debitAccount, { debitAccount = it; error = "" }, label = { Text("الحساب المدين") }, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(creditAccount, { creditAccount = it; error = "" }, label = { Text("الحساب الدائن") }, modifier = Modifier.fillMaxWidth()) }
         if (debitAccount.isNotBlank() && debitAccountRecord == null) {
-            item { Text("اكتب اسم حساب مسجّل وفريد في دليل الحسابات.", color = Color.Gray) }
+            item { Text("اكتب اسم حساب مسجّل وفريد في دليل الحسابات.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         if (creditAccount.isNotBlank() && creditAccountRecord == null) {
-            item { Text("اكتب اسم حساب مسجّل وفريد في دليل الحسابات.", color = Color.Gray) }
+            item { Text("اكتب اسم حساب مسجّل وفريد في دليل الحسابات.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         item { OutlinedTextField(amount, { amount = normalizeNumericInput(it); error = "" }, label = { Text("المبلغ") }, modifier = Modifier.fillMaxWidth()) }
         item { Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3257,7 +3289,7 @@ private fun QuickSearchScreen(db: MeyarDatabase, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("البحث السريع") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }
             )
         }
     ) { padding ->
@@ -3275,17 +3307,17 @@ private fun QuickSearchScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 )
             }
             if (term.isBlank()) {
-                item { Text("ابدأ بكتابة اسم أو رقم للبحث في بياناتك.", color = Color.Gray) }
+                item { Text("ابدأ بكتابة اسم أو رقم للبحث في بياناتك.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else if (hits.isEmpty()) {
-                item { Text("لا توجد نتائج مطابقة.", Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center, color = Color.Gray) }
+                item { Text("لا توجد نتائج مطابقة.", Modifier.fillMaxWidth().padding(20.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else {
                 item { Text("النتائج: ${hits.size}", fontWeight = FontWeight.Bold, color = MeyarGreen) }
                 items(hits) { hit ->
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(12.dp)) {
                             Text(hit.category, color = MeyarGreen, fontSize = 12.sp)
                             Text(hit.title, fontWeight = FontWeight.Bold)
-                            if (hit.detail.isNotBlank()) Text(hit.detail, color = Color.Gray, fontSize = 13.sp)
+                            if (hit.detail.isNotBlank()) Text(hit.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         }
                     }
                 }
@@ -3740,13 +3772,13 @@ private fun CashBoxesScreen(db: MeyarDatabase, onBack: () -> Unit, openAddCashBo
 
 @Composable
 private fun EntryCard(entry: LedgerEntryEntity) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text(entry.kind, fontWeight = FontWeight.Bold)
             if (entry.accountName.isNotBlank()) Text(entry.accountName)
-            if (entry.counterpartyName.isNotBlank()) Text("إلى: ${entry.counterpartyName}", color = Color.Gray)
+            if (entry.counterpartyName.isNotBlank()) Text("إلى: ${entry.counterpartyName}", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("${formatNumber(entry.amount)} ${entry.currency}", color = MeyarGreen, fontWeight = FontWeight.Bold)
-            if (entry.description.isNotBlank()) Text(entry.description, color = Color.Gray, fontSize = 12.sp)
+            if (entry.description.isNotBlank()) Text(entry.description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
     }
 }
@@ -3762,12 +3794,12 @@ private fun WelcomeScreen(onEnter: () -> Unit) {
         Image(painterResource(R.drawable.ic_meyar_logo), contentDescription = "شعار معيار برو", modifier = Modifier.size(112.dp))
         Spacer(Modifier.height(18.dp))
         Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 28.sp, color = MeyarGreen)
-        Text("MEYAR PRO", color = Color.Gray)
+        Text("MEYAR PRO", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         Text("تطوير ${DeveloperContact.NAME}", textAlign = TextAlign.Center)
         Spacer(Modifier.height(24.dp))
         Button(onClick = onEnter, modifier = Modifier.fillMaxWidth()) { Text("دخول التطبيق") }
-        Text("تسجيل دخول محلي إلى التطبيق على هذا الجهاز.", Modifier.padding(top = 10.dp), color = Color.Gray, fontSize = 12.sp)
+        Text("تسجيل دخول محلي إلى التطبيق على هذا الجهاز.", Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
     }
 }
 
@@ -3804,17 +3836,17 @@ private fun AppLockScreen(
     var verifying by remember { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().background(PageBackground).padding(24.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Image(painterResource(R.drawable.ic_meyar_logo), "شعار معيار برو", Modifier.size(88.dp))
         Spacer(Modifier.height(16.dp))
         Text("معيار برو", color = MeyarGreen, fontWeight = FontWeight.Bold, fontSize = 26.sp)
-        Text("MEYAR PRO", color = Color.Gray)
+        Text("MEYAR PRO", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(28.dp))
         Text("التطبيق مقفل", fontWeight = FontWeight.Bold, fontSize = 19.sp)
-        Text("أدخل رمز القفل للمتابعة", color = Color.Gray, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+        Text("أدخل رمز القفل للمتابعة", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
         OutlinedTextField(
             value = pin,
             onValueChange = { value ->
@@ -3861,7 +3893,7 @@ private fun AppLockScreen(
         }
         Text(
             "تطوير ${DeveloperContact.NAME}",
-            color = Color.Gray,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 28.dp)
         )
@@ -3934,7 +3966,7 @@ private fun normalizePinInput(value: String): String =
 private fun ContactScreen(onBack: () -> Unit, suggestions: Boolean = false) {
     val context = LocalContext.current
     Scaffold(
-        topBar = { TopAppBar(title = { Text(if (suggestions) "المقترحات" else "تواصل معنا") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text(if (suggestions) "المقترحات" else "تواصل معنا") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         Column(
             Modifier.fillMaxWidth().padding(padding).padding(20.dp),
@@ -3989,11 +4021,11 @@ private fun PolicyScreen(title: String, onBack: () -> Unit) {
         )
     }
     Scaffold(
-        topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(paragraphs) { paragraph ->
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Text(paragraph, Modifier.padding(16.dp))
                 }
             }
@@ -4263,7 +4295,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("لوحة المعلومات") }, navigationIcon = {
-                TextButton(onClick = onBack) { Text("→") }
+                IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") }
             })
         }
     ) { padding ->
@@ -4292,7 +4324,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("مبيعات الشهر", color = Color.Gray, fontSize = 12.sp)
+                            Text("مبيعات الشهر", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Text(
                                 "${formatNumber(metrics.salesThisMonth)} $selectedCurrency",
                                 fontWeight = FontWeight.Bold,
@@ -4302,7 +4334,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                     }
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("نمو الشهر", color = Color.Gray, fontSize = 12.sp)
+                            Text("نمو الشهر", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Text(
                                 "${formatNumber(metrics.salesGrowthPercent)}%",
                                 fontWeight = FontWeight.Bold,
@@ -4316,7 +4348,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("مستحقات لك", color = Color.Gray, fontSize = 12.sp)
+                            Text("مستحقات لك", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Text(
                                 "${formatNumber(metrics.receivables)} $selectedCurrency",
                                 fontWeight = FontWeight.Bold,
@@ -4326,7 +4358,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                     }
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("التزامات عليك", color = Color.Gray, fontSize = 12.sp)
+                            Text("التزامات عليك", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Text(
                                 "${formatNumber(metrics.payables)} $selectedCurrency",
                                 fontWeight = FontWeight.Bold,
@@ -4340,7 +4372,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("المصروفات والصرف", color = Color.Gray, fontSize = 12.sp)
+                            Text("المصروفات والصرف", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Text(
                                 "${formatNumber(metrics.expenses)} $selectedCurrency",
                                 fontWeight = FontWeight.Bold,
@@ -4350,7 +4382,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                     }
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("نقص مخزون فعلي", color = Color.Gray, fontSize = 12.sp)
+                            Text("نقص مخزون فعلي", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Text(
                                 "${metrics.lowStockCount}",
                                 fontWeight = FontWeight.Bold,
@@ -4378,7 +4410,7 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
             item {
                 Text(
                     "أداء المبيعات ($selectedCurrency): الشهر الحالي ${formatNumber(metrics.salesThisMonth)} مقابل ${formatNumber(metrics.salesPreviousMonth)} في الشهر السابق",
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -4401,7 +4433,7 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("الفروع والموظفون") }, navigationIcon = {
-                TextButton(onClick = onBack) { Text("→") }
+                IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") }
             })
         }
     ) { padding ->
@@ -4461,7 +4493,7 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(branch.name, fontWeight = FontWeight.Bold)
-                        if (branch.address.isNotBlank()) Text(branch.address, color = Color.Gray)
+                        if (branch.address.isNotBlank()) Text(branch.address, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -4533,6 +4565,7 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
 private fun SettingsScreen(
     onBack: () -> Unit,
     onNavigate: (String) -> Unit,
+    onThemeChanged: (String) -> Unit = {},
     onLockSettingsChanged: () -> Unit
 ) {
     val context = LocalContext.current
@@ -4560,7 +4593,7 @@ private fun SettingsScreen(
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("الإعدادات") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text("الإعدادات") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).padding(16.dp),
@@ -4568,14 +4601,14 @@ private fun SettingsScreen(
         ) {
             item { Text("المظهر والألوان", fontWeight = FontWeight.Bold, color = MeyarGreen) }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("أخضر", "أزرق", "بنفسجي", "داكن").forEach { mode ->
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("أخضر", "أزرق", "بنفسجي", "داكن", "تلقائي").forEach { mode ->
                         FilterChip(
                             selected = themeMode == mode,
                             onClick = {
                                 themeMode = mode
                                 prefs.edit().putString("theme_mode", mode).apply()
-                                (context as? ComponentActivity)?.recreate()
+                                onThemeChanged(mode)
                             },
                             label = { Text(mode) }
                         )
@@ -4602,7 +4635,7 @@ private fun SettingsScreen(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("قفل التطبيق برمز")
-                        Text("يُطلب الرمز عند فتح التطبيق أو العودة إليه", color = Color.Gray, fontSize = 12.sp)
+                        Text("يُطلب الرمز عند فتح التطبيق أو العودة إليه", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     Switch(
                         checked = appLockEnabled,
@@ -4631,7 +4664,7 @@ private fun SettingsScreen(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("السماح بالبصمة أو القياسات الحيوية")
-                        Text("يتطلب جهازاً مدعوماً مع بصمة مسجلة", color = Color.Gray, fontSize = 12.sp)
+                        Text("يتطلب جهازاً مدعوماً مع بصمة مسجلة", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                     Switch(
                         checked = biometricEnabled,
@@ -4758,7 +4791,7 @@ private fun PersonalDataScreen(onBack: () -> Unit) {
     var logoSize by remember { mutableStateOf(prefs.getString("logo_size", "متوسط") ?: "متوسط") }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("البيانات الشخصية") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text("البيانات الشخصية") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text("بيانات المحل التي ستظهر في المستندات المطبوعة", fontWeight = FontWeight.Bold, color = MeyarGreen) }
@@ -4806,7 +4839,7 @@ private fun CurrenciesScreen(onBack: () -> Unit) {
     var newCurrency by remember { mutableStateOf("") }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("العملات") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text("العملات") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text("العملة الأساسية", fontWeight = FontWeight.Bold) }
@@ -4825,7 +4858,7 @@ private fun CurrenciesScreen(onBack: () -> Unit) {
                 }
             }
             items(currencies) { currency ->
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (baseCurrency == currency) Color(0xFFEFF8F5) else Color.White)) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (baseCurrency == currency) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = baseCurrency == currency, onClick = {
                             baseCurrency = currency
@@ -4877,7 +4910,7 @@ private fun LocalWebServerScreen(onBack: () -> Unit) {
     var message by remember { mutableStateOf(if (enabled) "الخادم يعمل" else "الخادم متوقف") }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("خادم الويب المحلي (الكمبيوتر)") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text("خادم الويب المحلي (الكمبيوتر)") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -4927,7 +4960,7 @@ private fun LocalWebServerScreen(onBack: () -> Unit) {
             }
             item { OutlinedTextField(username, { username = it }, label = { Text("اسم مستخدم الويب") }, modifier = Modifier.fillMaxWidth(), enabled = requireAuth) }
             item { OutlinedTextField(password, { password = it }, label = { Text("كلمة المرور") }, modifier = Modifier.fillMaxWidth(), enabled = requireAuth) }
-            item { Text("الوضع: قراءة فقط وطباعة آمنة", color = Color.Gray) }
+            item { Text("الوضع: قراءة فقط وطباعة آمنة", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { Text("تنبيه: اتصال الخادم المحلي غير مشفر؛ استخدم شبكة موثوقة وكلمة مرور مخصصة.", color = DebitColor) }
         }
     }
@@ -4946,7 +4979,7 @@ private fun DocumentDesignScreen(onBack: () -> Unit) {
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("تصميم المستندات والمعاينة") }, navigationIcon = { TextButton(onClick = onBack) { Text("→") } }) }
+        topBar = { TopAppBar(title = { Text("تصميم المستندات والمعاينة") }, navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }) }
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text("نوع المستند", fontWeight = FontWeight.Bold) }
@@ -4960,10 +4993,10 @@ private fun DocumentDesignScreen(onBack: () -> Unit) {
             item { Text("القالب", fontWeight = FontWeight.Bold) }
             item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("كلاسيكي", "مخطط", "حديث").forEach { option -> FilterChip(selected = template == option, onClick = { template = option }, label = { Text(option) }) } } }
             item {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (template == "حديث") Color(0xFFEFF8F5) else Color.White), shape = RoundedCornerShape(12.dp)) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (template == "حديث") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("معيار برو", color = MeyarGreen, fontWeight = FontWeight.Bold)
-                        Divider()
+                        HorizontalDivider()
                         Text(documentType, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         Text("اسم العميل: __________________")
                         Text("البيان: ______________________")

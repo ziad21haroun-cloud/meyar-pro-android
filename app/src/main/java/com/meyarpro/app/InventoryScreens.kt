@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -433,7 +434,7 @@ fun WarehousesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                 contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp)
             ) {
                 item { Text("المخازن", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
-                if (visibleWarehouses.isEmpty()) item { Text("لا توجد مخازن بعد", color = Color.Gray) }
+                if (visibleWarehouses.isEmpty()) item { Text("لا توجد مخازن بعد", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(visibleWarehouses, key = { it.id }) { warehouse ->
                     val isSelected = warehouse.id in selectedIds
                     Card(
@@ -464,7 +465,7 @@ fun WarehousesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                     }
                 }
                 item { Text("الحركات المخزنية", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
-                if (movements.isEmpty()) item { Text("لا توجد حركة مخزنية", color = Color.Gray) }
+                if (movements.isEmpty()) item { Text("لا توجد حركة مخزنية", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(movements) { movement ->
                     Card(
                         Modifier.fillMaxWidth(),
@@ -699,7 +700,7 @@ fun InvoicesScreen(db: MeyarDatabase, onBack: () -> Unit, openNewInvoice: Boolea
                 CashierView(db)
             } else {
                 LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (deleted.isEmpty()) item { Text("السلة فارغة", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color.Gray) }
+                    if (deleted.isEmpty()) item { Text("السلة فارغة", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(deleted) { invoice ->
                         Card(Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -847,7 +848,7 @@ private fun InvoiceDetailsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("تفاصيل ${invoice.type}") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }
             )
         }
     ) { padding ->
@@ -856,7 +857,7 @@ private fun InvoiceDetailsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("رقم الفاتورة: ${invoice.syncId.take(8)}", fontWeight = FontWeight.Bold)
                         Text("العميل / المورد: ${invoice.partyName}")
@@ -868,10 +869,10 @@ private fun InvoiceDetailsScreen(
             }
             item { Text("الأصناف", fontWeight = FontWeight.Bold, color = Color(0xFF176B57)) }
             if (lines.isEmpty()) {
-                item { Text("لا توجد تفاصيل أصناف مرتبطة بهذه الفاتورة.", color = Color.Gray) }
+                item { Text("لا توجد تفاصيل أصناف مرتبطة بهذه الفاتورة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else {
                 items(lineRows) { (name, line, lineTotal) ->
-                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(name, fontWeight = FontWeight.Bold)
                             Text("${line.quantity} × ${line.unitPrice} ${invoice.currency}")
@@ -883,7 +884,7 @@ private fun InvoiceDetailsScreen(
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("الإجمالي قبل الخصم: ${invoice.subtotal} ${invoice.currency}")
                         Text("الخصم: ${invoice.discountAmount} ${invoice.currency}")
@@ -1095,7 +1096,7 @@ private fun NewInvoiceDialog(
                         }
                     }
                     if (cashBoxes.none { it.currency == currency }) {
-                        Text("أضف صندوقاً بعملة $currency لتسجيل الدفعة.", color = Color.Gray)
+                        Text("أضف صندوقاً بعملة $currency لتسجيل الدفعة.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 item {
@@ -1193,7 +1194,7 @@ private fun NewInvoiceDialog(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(itemName, fontWeight = FontWeight.Bold)
-                                Text("${line.quantity} × ${line.unitPrice}", color = Color.Gray)
+                                Text("${line.quantity} × ${line.unitPrice}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             TextButton(onClick = { lines = lines.filterNot { it === line } }) { Text("حذف") }
                         }
@@ -1500,7 +1501,7 @@ private fun CashierView(db: MeyarDatabase) {
         ) {
             item { Text("الأصناف المتوفرة", fontWeight = FontWeight.Bold) }
             if (saleItems.isEmpty()) {
-                item { Text("لا توجد أصناف بهذه العملة.", color = Color.Gray) }
+                item { Text("لا توجد أصناف بهذه العملة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(saleItems) { item ->
                 val available = stockByItem[item.id] ?: 0.0
@@ -1515,17 +1516,17 @@ private fun CashierView(db: MeyarDatabase) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.name, fontWeight = FontWeight.Bold)
                             Text(
                                 "المتوفر: ${formatQuantityEn(available)} ${item.baseUnit} • ${formatAmountEn(item.retailPrice)} $currency",
-                                color = Color.Gray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text("＋", color = Color(0xFF176B57), fontSize = 22.sp)
+                        Icon(MeyarIcons.Add, contentDescription = "إضافة", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -1541,7 +1542,7 @@ private fun CashierView(db: MeyarDatabase) {
                         TextButton(onClick = {
                             val available = stockByItem[item.id] ?: 0.0
                             if (qty < available) cart = cart + (item.id to qty + 1)
-                        }) { Text("＋") }
+                        }) { Icon(MeyarIcons.Add, contentDescription = "زيادة") }
                     }
                 }
             }
@@ -1699,7 +1700,7 @@ fun ProfitReportsScreen(db: MeyarDatabase, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("تقارير الربح") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("→") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(MeyarIcons.ArrowBackRtl, contentDescription = "رجوع") } }
             )
         }
     ) { padding ->
@@ -1708,16 +1709,16 @@ fun ProfitReportsScreen(db: MeyarDatabase, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (summaries.isEmpty()) {
-                item { Text("لا توجد فواتير مبيعات مسجلة.", color = Color.Gray) }
+                item { Text("لا توجد فواتير مبيعات مسجلة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(summaries) { (currency, revenue, grossProfit) ->
                 val cost = revenue - grossProfit
                 val missingCost = sales.filter { it.currency == currency }.any { invoice ->
                     linesByInvoice[invoice.id].orEmpty().any { it.costPrice <= 0.0 }
                 }
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("ملخص المبيعات — $currency", color = Color.Gray)
+                        Text("ملخص المبيعات — $currency", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("صافي المبيعات قبل الضريبة: ${formatAmountEn(revenue)} $currency")
                         Text("تكلفة الأصناف المسجلة: ${formatAmountEn(cost)} $currency")
                         Text("الربح الإجمالي قبل المصروفات: ${formatAmountEn(grossProfit)} $currency", fontWeight = FontWeight.Bold, fontSize = 20.sp)
