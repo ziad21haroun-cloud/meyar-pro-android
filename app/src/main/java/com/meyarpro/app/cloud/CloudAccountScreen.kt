@@ -219,7 +219,6 @@ internal fun CloudAccountScreen(onBack: () -> Unit) {
                                         valid.accessToken
                                     )).also { LicenseVerifier.verifyAndCache(context, it) }
                                 }
-                                LicenseVerifier.verifyAndCache(context, activation)
                                 message = "حالة التفعيل: ${activation.optString("status")}\nيمكن استخدام التطبيق دون إنترنت لمدة تصل إلى 72 ساعة بعد التحقق."
                             } catch (error: Exception) {
                                 message = SupabaseApi.userFacingError(error, "تعذر التحقق من التفعيل")
