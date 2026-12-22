@@ -177,9 +177,19 @@ object SupabaseApi {
     }
 
     fun validSession(store: SupabaseSessionStore): UserSession {
-        val current = store.load() ?: throw IllegalStateException("سجّل الدخول إلى حسابك أولاً")
+        val current = store.load() ?: return signInAnonymously(store)
         if (current.expiresAtMillis > System.currentTimeMillis() + 60_000) return current
         return refresh(current).also(store::save)
+    }
+
+    fun signInAnonymously(store: SupabaseSessionStore): UserSession {
+        val response = request(
+            path = "/auth/v1/signup",
+            method = "POST",
+            body = JSONObject().toString(),
+            bearer = apiKey
+        )
+        return sessionFrom(response).also(store::save)
     }
 
     fun request(
