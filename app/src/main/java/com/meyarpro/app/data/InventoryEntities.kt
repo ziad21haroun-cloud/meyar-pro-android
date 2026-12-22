@@ -23,7 +23,11 @@ data class ItemEntity(
     val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString(),
     @ColumnInfo(defaultValue = "''") val deviceId: String = "",
-    @ColumnInfo(defaultValue = "''") val operationId: String = UUID.randomUUID().toString()
+    @ColumnInfo(defaultValue = "''") val operationId: String = UUID.randomUUID().toString(),
+    @ColumnInfo(defaultValue = "'كرتون'") val secondaryUnit: String = "كرتون",
+    @ColumnInfo(defaultValue = "1.0") val unitsPerSecondary: Double = 1.0,
+    @ColumnInfo(defaultValue = "'0'") val secondaryRetailPrice: BigDecimal = BigDecimal.ZERO,
+    @ColumnInfo(defaultValue = "'0'") val secondaryWholesalePrice: BigDecimal = BigDecimal.ZERO
 )
 
 @Entity(tableName = "warehouses")

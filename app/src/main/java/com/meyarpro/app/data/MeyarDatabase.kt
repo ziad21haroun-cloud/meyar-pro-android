@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StaffRoleEntity::class,
         AuditLogEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 @TypeConverters(MoneyConverters::class)
@@ -375,6 +375,15 @@ abstract class MeyarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `secondaryUnit` TEXT NOT NULL DEFAULT 'كرتون'")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `unitsPerSecondary` REAL NOT NULL DEFAULT 1.0")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `secondaryRetailPrice` TEXT NOT NULL DEFAULT '0'")
+                db.execSQL("ALTER TABLE `items` ADD COLUMN `secondaryWholesalePrice` TEXT NOT NULL DEFAULT '0'")
+            }
+        }
+
         fun create(context: Context): MeyarDatabase = Room.databaseBuilder(
             context.applicationContext,
             MeyarDatabase::class.java,
@@ -390,7 +399,8 @@ abstract class MeyarDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12
+            MIGRATION_11_12,
+            MIGRATION_12_13
         ).build()
     }
 }
