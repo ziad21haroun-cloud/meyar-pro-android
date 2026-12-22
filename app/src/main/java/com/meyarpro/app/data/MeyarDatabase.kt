@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
@@ -23,9 +24,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StaffRoleEntity::class,
         AuditLogEntity::class
     ],
-    version = 10,
+    version = 12,
     exportSchema = false
 )
+@TypeConverters(MoneyConverters::class)
 abstract class MeyarDatabase : RoomDatabase() {
     abstract fun accountingDao(): AccountingDao
 
@@ -286,6 +288,93 @@ abstract class MeyarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ledger_entries` ADD COLUMN `accountId` TEXT")
+                db.execSQL("ALTER TABLE `journal_lines` ADD COLUMN `accountId` TEXT")
+                db.execSQL(
+                    """
+                    UPDATE `ledger_entries`
+                       SET `accountId` = (
+                           SELECT MIN(`syncId`) FROM `accounts`
+                            WHERE `accounts`.`name` = `ledger_entries`.`accountName`
+                            HAVING COUNT(*) = 1
+                       )
+                     WHERE `accountName` <> ''
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `journal_lines`
+                       SET `accountId` = (
+                           SELECT MIN(`syncId`) FROM `accounts`
+                            WHERE `accounts`.`name` = `journal_lines`.`accountName`
+                            HAVING COUNT(*) = 1
+                       )
+                     WHERE `accountName` <> ''
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX `index_ledger_entries_accountId` ON `ledger_entries` (`accountId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX `index_journal_lines_accountId` ON `journal_lines` (`accountId`)"
+                )
+            }
+        }
+
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val tables = mapOf(
+                    "accounts" to listOf("creditLimit", "openingBalance"),
+                    "cash_boxes" to listOf("openingBalance"),
+                    "ledger_entries" to listOf("amount", "exchangeRate", "debit", "credit"),
+                    "journal_lines" to listOf("amount"),
+                    "items" to listOf("purchasePrice", "retailPrice", "wholesalePrice"),
+                    "stock_movements" to listOf("unitCost"),
+                    "invoices" to listOf("subtotal", "discountAmount", "taxAmount", "total", "paidAmount"),
+                    "invoice_lines" to listOf("unitPrice", "costPrice", "discountAmount", "taxAmount")
+                )
+                tables.forEach { (table, columns) ->
+                    val createSql = db.query(
+                        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '$table'"
+                    ).use { cursor ->
+                        check(cursor.moveToFirst()) { "Missing table $table during money migration" }
+                        cursor.getString(0)
+                    }
+                    val tableColumns = mutableListOf<String>()
+                    db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                        val nameColumn = cursor.getColumnIndexOrThrow("name")
+                        while (cursor.moveToNext()) tableColumns += cursor.getString(nameColumn)
+                    }
+                    columns.forEach { column ->
+                        check(column in tableColumns) { "Missing $table.$column during money migration" }
+                    }
+                    val newTableSql = createSql
+                        .replaceFirst(Regex("CREATE TABLE(?: IF NOT EXISTS)? `$table`"), "CREATE TABLE `${table}_money_new`")
+                        .let { sql ->
+                            columns.fold(sql) { updated, column ->
+                                updated.replace(Regex("(`$column`\\s+)REAL"), "\$1TEXT")
+                            }
+                        }
+                    check(newTableSql != createSql) { "Unable to rebuild $table with exact monetary columns" }
+                    db.execSQL("ALTER TABLE `$table` RENAME TO `${table}_money_old`")
+                    db.execSQL(newTableSql)
+                    val insertColumns = tableColumns.joinToString(", ") { "`$it`" }
+                    val selectColumns = tableColumns.joinToString(", ") { column ->
+                        if (column in columns) "CAST(`$column` AS TEXT)" else "`$column`"
+                    }
+                    db.execSQL(
+                        "INSERT INTO `${table}_money_new` ($insertColumns) SELECT $selectColumns FROM `${table}_money_old`"
+                    )
+                    db.execSQL("DROP TABLE `${table}_money_old`")
+                    db.execSQL("ALTER TABLE `${table}_money_new` RENAME TO `$table`")
+                }
+                db.execSQL("CREATE INDEX `index_ledger_entries_accountId` ON `ledger_entries` (`accountId`)")
+                db.execSQL("CREATE INDEX `index_journal_lines_accountId` ON `journal_lines` (`accountId`)")
+            }
+        }
+
         fun create(context: Context): MeyarDatabase = Room.databaseBuilder(
             context.applicationContext,
             MeyarDatabase::class.java,
@@ -299,7 +388,9 @@ abstract class MeyarDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_9_10
+            MIGRATION_9_10,
+            MIGRATION_10_11,
+            MIGRATION_11_12
         ).build()
     }
 }

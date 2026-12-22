@@ -24,6 +24,7 @@ import com.meyarpro.app.data.MeyarDatabase
 import com.meyarpro.app.data.StockMovementEntity
 import com.meyarpro.app.data.StaffRoleEntity
 import com.meyarpro.app.data.WarehouseEntity
+import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,7 +39,7 @@ class SupabaseSyncWorker(
         statusPreferences.edit().putString("last_sync_status", "جارٍ التحقق والمزامنة").apply()
         return try {
             if (!SupabaseApi.licenseConfigured) {
-                statusPreferences.edit().putString("last_sync_status", "أضف LICENSE_PUBLIC_JWK لتفعيل المزامنة والتحقق من الترخيص").apply()
+                statusPreferences.edit().putString("last_sync_status", "الخدمات السحابية غير متاحة حاليًا.").apply()
                 return Result.failure()
             }
             val store = SupabaseSessionStore(applicationContext)
@@ -160,7 +161,7 @@ class SupabaseSyncWorker(
         } catch (error: IllegalStateException) {
             statusPreferences.edit().putString(
                 "last_sync_status",
-                SupabaseApi.userFacingError(error, error.message ?: "تعذر التحقق")
+                SupabaseApi.userFacingError(error, "تعذر التحقق من الخدمة.")
             ).apply()
             if (error.message?.contains("سجّل الدخول") == true ||
                 error.message?.contains("حساب سحابي مختلف") == true
@@ -404,6 +405,7 @@ private fun boxJson(a: CashBoxEntity) =
 
 private fun ledgerJson(a: LedgerEntryEntity) = JSONObject()
     .put("kind", a.kind).put("account_name", a.accountName).put("counterparty_name", a.counterpartyName)
+    .put("account_sync_id", a.accountId ?: JSONObject.NULL)
     .put("cash_box_name", a.cashBoxName).put("amount", a.amount).put("currency", a.currency)
     .put("exchange_rate", a.exchangeRate).put("description", a.description).put("debit", a.debit)
     .put("credit", a.credit).put("date_millis", a.dateMillis)
@@ -413,6 +415,7 @@ private fun journalHeaderJson(a: JournalHeaderEntity) =
 
 private fun journalLineJson(a: JournalLineEntity, ids: Map<Long, String>) = JSONObject()
     .put("journal_sync_id", ids[a.journalId].orEmpty()).put("account_name", a.accountName)
+    .put("account_sync_id", a.accountId ?: JSONObject.NULL)
     .put("side", a.side).put("amount", a.amount).put("currency", a.currency)
 
 private fun itemJson(a: ItemEntity) = JSONObject()
@@ -454,29 +457,29 @@ private fun staffRoleJson(a: StaffRoleEntity) = JSONObject()
     .put("staff_name", a.staffName).put("role", a.role).put("pin_hash", a.pinHash).put("active", a.active)
 
 private fun JSONObject.account(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
-    AccountEntity(id, optString("name"), optString("phone"), optString("type"), optDouble("credit_limit"),
+    AccountEntity(id, optString("name"), optString("phone"), optString("type"), optDecimal("credit_limit"),
         optString("default_cash_box"), optString("message_method"), optString("send_timing"),
-        optDouble("opening_balance"), optString("notes"), updated, deleted, syncId, device, operationId)
+        optDecimal("opening_balance"), optString("notes"), updated, deleted, syncId, device, operationId)
 
 private fun JSONObject.cashBox(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
-    CashBoxEntity(id, optString("name"), optString("currency"), optDouble("opening_balance"), updated, deleted, syncId, device, operationId)
+    CashBoxEntity(id, optString("name"), optString("currency"), optDecimal("opening_balance"), updated, deleted, syncId, device, operationId)
 
 private fun JSONObject.ledger(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     LedgerEntryEntity(id, optString("kind"), optString("account_name"), optString("counterparty_name"),
-        optString("cash_box_name"), optDouble("amount"), optString("currency"), optDouble("exchange_rate", 1.0),
-        optString("description"), optDouble("debit"), optDouble("credit"), optLong("date_millis"), deleted,
-        updated, syncId, device, operationId)
+        optString("cash_box_name"), optDecimal("amount"), optString("currency"), optDecimal("exchange_rate", BigDecimal.ONE),
+        optString("description"), optDecimal("debit"), optDecimal("credit"), optLong("date_millis"), deleted,
+        updated, syncId, device, operationId, optNullableString("account_sync_id"))
 
 private fun JSONObject.journalHeader(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     JournalHeaderEntity(id, optString("description"), optLong("date_millis"), deleted, updated, syncId, device, operationId)
 
 private fun JSONObject.journalLine(id: Long, journalId: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
-    JournalLineEntity(id, journalId, optString("account_name"), optString("side"), optDouble("amount"),
-        optString("currency"), updated, deleted, syncId, device, operationId)
+    JournalLineEntity(id, journalId, optString("account_name"), optString("side"), optDecimal("amount"),
+        optString("currency"), updated, deleted, syncId, device, operationId, optNullableString("account_sync_id"))
 
 private fun JSONObject.item(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
-    ItemEntity(id, optString("name"), optString("currency", "YER"), optString("barcode"), optDouble("purchase_price"), optDouble("retail_price"),
-        optDouble("wholesale_price"), optString("base_unit"), optNullableLong("expiry_millis"),
+    ItemEntity(id, optString("name"), optString("currency", "YER"), optString("barcode"), optDecimal("purchase_price"), optDecimal("retail_price"),
+        optDecimal("wholesale_price"), optString("base_unit"), optNullableLong("expiry_millis"),
         optString("image_path"), optDouble("min_stock"), updated, deleted, syncId, device, operationId)
 
 private fun JSONObject.warehouse(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
@@ -485,19 +488,19 @@ private fun JSONObject.warehouse(id: Long, syncId: String, updated: Long, delete
 private fun JSONObject.stockMovement(
     id: Long, itemId: Long, warehouseId: Long, referenceId: Long, syncId: String,
     updated: Long, deleted: Boolean, device: String, operationId: String
-) = StockMovementEntity(id, itemId, warehouseId, optDouble("quantity"), optDouble("unit_cost"),
+) = StockMovementEntity(id, itemId, warehouseId, optDouble("quantity"), optDecimal("unit_cost"),
     optString("kind"), referenceId, optLong("date_millis"), deleted, updated, syncId, device, operationId)
 
 private fun JSONObject.invoice(
     id: Long, warehouseId: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String
-) = InvoiceEntity(id, optString("type"), optString("currency", "YER"), optString("party_name"), warehouseId, optDouble("subtotal"),
-    optDouble("discount_amount"), optDouble("tax_amount"), optDouble("total"), optDouble("paid_amount"),
+) = InvoiceEntity(id, optString("type"), optString("currency", "YER"), optString("party_name"), warehouseId, optDecimal("subtotal"),
+    optDecimal("discount_amount"), optDecimal("tax_amount"), optDecimal("total"), optDecimal("paid_amount"),
     optString("status"), optLong("date_millis"), deleted, optNullableLong("deleted_at"), updated, syncId, device, operationId)
 
 private fun JSONObject.invoiceLine(
     id: Long, invoiceId: Long, itemId: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String
-) = InvoiceLineEntity(id, invoiceId, itemId, optDouble("quantity"), optDouble("unit_price"), optDouble("cost_price"),
-    optDouble("discount_amount"), optDouble("tax_amount"), updated, deleted, syncId, device, operationId)
+) = InvoiceLineEntity(id, invoiceId, itemId, optDouble("quantity"), optDecimal("unit_price"), optDecimal("cost_price"),
+    optDecimal("discount_amount"), optDecimal("tax_amount"), updated, deleted, syncId, device, operationId)
 
 private fun JSONObject.branch(
     id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String
@@ -515,3 +518,9 @@ private fun JSONObject.staffRole(
 
 private fun JSONObject.optNullableLong(key: String): Long? =
     if (isNull(key)) null else optLong(key)
+
+private fun JSONObject.optDecimal(key: String, default: BigDecimal = BigDecimal.ZERO): BigDecimal =
+    if (isNull(key)) default else BigDecimal(optString(key))
+
+private fun JSONObject.optNullableString(key: String): String? =
+    if (isNull(key)) null else optString(key).takeIf(String::isNotBlank)

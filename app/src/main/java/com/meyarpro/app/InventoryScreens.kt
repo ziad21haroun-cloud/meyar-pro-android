@@ -52,6 +52,8 @@ import com.meyarpro.app.data.WarehouseEntity
 import com.meyarpro.app.cloud.DeviceIdentity
 import com.meyarpro.app.cloud.LicenseVerifier
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
+import com.meyarpro.app.data.Money
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,11 +175,11 @@ private fun AddItemFields(existingItem: ItemEntity? = null, onSave: (ItemEntity)
             }
         }
         OutlinedTextField(barcode, { barcode = it }, label = { Text("الباركود") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(purchase, { purchase = it }, label = { Text("سعر الشراء") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(retail, { retail = it }, label = { Text("سعر البيع المفرق") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(wholesale, { wholesale = it }, label = { Text("سعر البيع بالجملة") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(purchase, { purchase = normalizeNumericInput(it) }, label = { Text("سعر الشراء") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(retail, { retail = normalizeNumericInput(it) }, label = { Text("سعر البيع المفرق") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(wholesale, { wholesale = normalizeNumericInput(it) }, label = { Text("سعر البيع بالجملة") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(unit, { unit = it }, label = { Text("الوحدة الأساسية") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(minStock, { minStock = it }, label = { Text("حد المخزون الأدنى") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(minStock, { minStock = normalizeNumericInput(it) }, label = { Text("حد المخزون الأدنى") }, modifier = Modifier.fillMaxWidth())
         TextButton(
             enabled = name.isNotBlank(),
             onClick = {
@@ -186,11 +188,11 @@ private fun AddItemFields(existingItem: ItemEntity? = null, onSave: (ItemEntity)
                         name = name.trim(),
                         currency = currency,
                         barcode = barcode.trim(),
-                        purchasePrice = purchase.toDoubleOrNull() ?: 0.0,
-                        retailPrice = retail.toDoubleOrNull() ?: 0.0,
-                        wholesalePrice = wholesale.toDoubleOrNull() ?: 0.0,
+                        purchasePrice = Money.exact(parseLocalizedDouble(purchase) ?: 0.0),
+                        retailPrice = Money.exact(parseLocalizedDouble(retail) ?: 0.0),
+                        wholesalePrice = Money.exact(parseLocalizedDouble(wholesale) ?: 0.0),
                         baseUnit = unit.trim(),
-                        minStock = minStock.toDoubleOrNull() ?: 0.0
+                        minStock = parseLocalizedDouble(minStock) ?: 0.0
                     )
                 )
             }
@@ -553,12 +555,12 @@ private fun NewInvoiceDialog(
     var error by remember { mutableStateOf("") }
     var lines by remember { mutableStateOf<List<InvoiceLineEntity>>(emptyList()) }
     val subtotal = lines.sumOf { it.quantity * it.unitPrice }
-    val discountValue = discount.toDoubleOrNull() ?: 0.0
-    val taxRate = taxPercent.toDoubleOrNull() ?: 0.0
+    val discountValue = Money.exact(parseLocalizedDouble(discount) ?: 0.0)
+    val taxRate = parseLocalizedDouble(taxPercent) ?: 0.0
     val taxBase = (subtotal - discountValue).coerceAtLeast(0.0)
     val tax = taxBase * taxRate / 100.0
     val total = subtotal - discountValue + tax
-    val paidValue = paid.toDoubleOrNull() ?: 0.0
+    val paidValue = Money.exact(parseLocalizedDouble(paid) ?: 0.0)
     val selectedCashBox = cashBoxes.firstOrNull { it.name == cashBoxName && it.currency == currency }
     val accountType = if (type == "مبيعات") "عميل" else "مورد"
     val matchingAccounts = accounts.filter {
@@ -568,11 +570,11 @@ private fun NewInvoiceDialog(
         it.currency == currency &&
             (itemSearch.isBlank() || it.name.contains(itemSearch, ignoreCase = true) || it.barcode.contains(itemSearch))
     }
-    val discountValid = discountValue >= 0.0 && discountValue <= subtotal
+    val discountValid = discountValue >= BigDecimal.ZERO && discountValue <= subtotal
     val taxValid = taxRate >= 0.0
-    val paidValid = paidValue >= 0.0 && paidValue <= total
-    val needsParty = total - paidValue > 0.0 && selectedParty == null
-    val needsCashBox = paidValue > 0.0 && selectedCashBox == null
+    val paidValid = paidValue >= BigDecimal.ZERO && paidValue <= total
+    val needsParty = total - paidValue > BigDecimal.ZERO && selectedParty == null
+    val needsCashBox = paidValue > BigDecimal.ZERO && selectedCashBox == null
     val hasWarehouse = warehouses.any { it.id == warehouseId }
     val saleOutOfStock = type == "مبيعات" && lines.groupBy { it.itemId }.any { (itemId, invoiceLines) ->
         val available = stockMovements
@@ -581,7 +583,7 @@ private fun NewInvoiceDialog(
         invoiceLines.sumOf { it.quantity } > available
     }
     val canSave = lines.isNotEmpty() && hasWarehouse && discountValid && taxValid &&
-        total > 0.0 && paidValid && !needsParty && !needsCashBox && !saleOutOfStock
+        total > BigDecimal.ZERO && paidValid && !needsParty && !needsCashBox && !saleOutOfStock
 
     LaunchedEffect(warehouses) {
         if (warehouses.none { it.id == warehouseId }) warehouseId = warehouses.firstOrNull()?.id ?: 0L
@@ -721,17 +723,17 @@ private fun NewInvoiceDialog(
                         }
                     }
                 }
-                item { OutlinedTextField(quantity, { quantity = it }, label = { Text("الكمية") }, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(unitPrice, { unitPrice = it }, label = { Text("سعر الوحدة") }, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(quantity, { quantity = normalizeNumericInput(it) }, label = { Text("الكمية") }, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(unitPrice, { unitPrice = normalizeNumericInput(it) }, label = { Text("سعر الوحدة") }, modifier = Modifier.fillMaxWidth()) }
                 item {
                     TextButton(
                         enabled = selectedItem != null &&
-                            (quantity.toDoubleOrNull() ?: 0.0) > 0 &&
-                            (unitPrice.toDoubleOrNull() ?: 0.0) >= 0,
+                            (parseLocalizedDouble(quantity) ?: 0.0) > 0 &&
+                            (parseLocalizedDouble(unitPrice) ?: 0.0) >= 0,
                         onClick = {
                             val item = selectedItem
-                            val qty = quantity.toDoubleOrNull() ?: 0.0
-                            val price = unitPrice.toDoubleOrNull() ?: 0.0
+                            val qty = parseLocalizedDouble(quantity) ?: 0.0
+                            val price = parseLocalizedDouble(unitPrice) ?: 0.0
                             if (item != null && qty > 0) {
                                 val alreadyAdded = lines.filter { it.itemId == item.id }.sumOf { it.quantity }
                                 val available = stockMovements
@@ -753,8 +755,8 @@ private fun NewInvoiceDialog(
                                         invoiceId = 0,
                                         itemId = item.id,
                                         quantity = qty,
-                                        unitPrice = price,
-                                        costPrice = if (type == "مبيعات") averageCost else price
+                                        unitPrice = Money.exact(price),
+                                        costPrice = if (type == "مبيعات") averageCost else Money.exact(price)
                                     )
                                     selectedItem = null
                                     itemSearch = ""
@@ -779,9 +781,9 @@ private fun NewInvoiceDialog(
                         }
                     }
                 }
-                if (showDiscount) item { OutlinedTextField(discount, { discount = it }, label = { Text("الخصم") }, modifier = Modifier.fillMaxWidth()) }
-                if (showTax) item { OutlinedTextField(taxPercent, { taxPercent = it }, label = { Text("نسبة الضريبة %") }, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(paid, { paid = it }, label = { Text("المبلغ المدفوع") }, modifier = Modifier.fillMaxWidth()) }
+                if (showDiscount) item { OutlinedTextField(discount, { discount = normalizeNumericInput(it) }, label = { Text("الخصم") }, modifier = Modifier.fillMaxWidth()) }
+                if (showTax) item { OutlinedTextField(taxPercent, { taxPercent = normalizeNumericInput(it) }, label = { Text("نسبة الضريبة %") }, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(paid, { paid = normalizeNumericInput(it) }, label = { Text("المبلغ المدفوع") }, modifier = Modifier.fillMaxWidth()) }
                 item { Text("الإجمالي قبل الضريبة: ${subtotal - discountValue} $currency") }
                 item { Text("الضريبة: $tax $currency") }
                 item { Text("إجمالي الفاتورة: $total $currency", fontWeight = FontWeight.Bold, color = Color(0xFF176B57)) }
@@ -822,10 +824,10 @@ private fun NewInvoiceDialog(
                     )
                     val discountedLines = lines.map { line ->
                         val lineSubtotal = line.quantity * line.unitPrice
-                        val lineDiscount = if (subtotal > 0.0) discountValue * lineSubtotal / subtotal else 0.0
+                        val lineDiscount = if (subtotal > BigDecimal.ZERO) discountValue * lineSubtotal / subtotal else BigDecimal.ZERO
                         val lineTaxBase = (lineSubtotal - lineDiscount).coerceAtLeast(0.0)
                         val totalTaxBase = (subtotal - discountValue).coerceAtLeast(0.0)
-                        val lineTax = if (totalTaxBase > 0.0) tax * lineTaxBase / totalTaxBase else 0.0
+                        val lineTax = if (totalTaxBase > BigDecimal.ZERO) tax * lineTaxBase / totalTaxBase else BigDecimal.ZERO
                         line.copy(discountAmount = lineDiscount, taxAmount = lineTax)
                     }
                     val movements = discountedLines.map { line ->
@@ -850,28 +852,30 @@ private fun NewInvoiceDialog(
                                 LedgerEntryEntity(
                                     kind = if (type == "مبيعات") "فاتورة مبيعات" else "فاتورة مشتريات",
                                     accountName = account.name,
+                                    accountId = account.syncId,
                                     counterpartyName = invoice.syncId,
                                     amount = total,
                                     currency = currency,
                                     description = "فاتورة ${invoice.syncId}",
-                                    debit = if (type == "مبيعات") total else 0.0,
-                                    credit = if (type == "مشتريات") total else 0.0,
+                                    debit = if (type == "مبيعات") total else BigDecimal.ZERO,
+                                    credit = if (type == "مشتريات") total else BigDecimal.ZERO,
                                     dateMillis = dateMillis,
                                     deviceId = invoice.deviceId,
                                     operationId = invoice.operationId
                                 )
                             )
-                            if (paidValue > 0.0) {
+                            if (paidValue > BigDecimal.ZERO) {
                                 add(
                                     LedgerEntryEntity(
                                         kind = "تسديد فاتورة",
                                         accountName = account.name,
+                                        accountId = account.syncId,
                                         counterpartyName = invoice.syncId,
                                         amount = paidValue,
                                         currency = currency,
                                         description = "دفعة فاتورة ${invoice.syncId}",
-                                        debit = if (type == "مشتريات") paidValue else 0.0,
-                                        credit = if (type == "مبيعات") paidValue else 0.0,
+                                        debit = if (type == "مشتريات") paidValue else BigDecimal.ZERO,
+                                        credit = if (type == "مبيعات") paidValue else BigDecimal.ZERO,
                                         dateMillis = dateMillis,
                                         deviceId = invoice.deviceId,
                                         operationId = invoice.operationId
@@ -879,7 +883,7 @@ private fun NewInvoiceDialog(
                                 )
                             }
                         }
-                        if (paidValue > 0.0) {
+                        if (paidValue > BigDecimal.ZERO) {
                             add(
                                 LedgerEntryEntity(
                                     kind = if (type == "مبيعات") "قبض فاتورة" else "صرف فاتورة",
@@ -888,8 +892,8 @@ private fun NewInvoiceDialog(
                                     amount = paidValue,
                                     currency = currency,
                                     description = "دفعة فاتورة ${invoice.syncId}",
-                                    debit = if (type == "مبيعات") paidValue else 0.0,
-                                    credit = if (type == "مشتريات") paidValue else 0.0,
+                                    debit = if (type == "مبيعات") paidValue else BigDecimal.ZERO,
+                                    credit = if (type == "مشتريات") paidValue else BigDecimal.ZERO,
                                     dateMillis = dateMillis,
                                     deviceId = invoice.deviceId,
                                     operationId = invoice.operationId
@@ -899,7 +903,7 @@ private fun NewInvoiceDialog(
                         val netSubtotal = subtotal - discountValue
                         val inventoryCost = discountedLines.sumOf { it.quantity * it.costPrice }
                         if (type == "مبيعات") {
-                            if (netSubtotal > 0.0) {
+                            if (netSubtotal > BigDecimal.ZERO) {
                                 add(
                                     LedgerEntryEntity(
                                         kind = "إيرادات مبيعات",
@@ -915,7 +919,7 @@ private fun NewInvoiceDialog(
                                     )
                                 )
                             }
-                            if (tax > 0.0) {
+                            if (tax > BigDecimal.ZERO) {
                                 add(
                                     LedgerEntryEntity(
                                         kind = "ضريبة مبيعات مستحقة",
@@ -931,7 +935,7 @@ private fun NewInvoiceDialog(
                                     )
                                 )
                             }
-                            if (inventoryCost > 0.0) {
+                            if (inventoryCost > BigDecimal.ZERO) {
                                 add(
                                     LedgerEntryEntity(
                                         kind = "تكلفة بضاعة مباعة",
@@ -962,7 +966,7 @@ private fun NewInvoiceDialog(
                                 )
                             }
                         } else {
-                            if (netSubtotal > 0.0) {
+                            if (netSubtotal > BigDecimal.ZERO) {
                                 add(
                                     LedgerEntryEntity(
                                         kind = "مخزون مشتريات",
@@ -978,7 +982,7 @@ private fun NewInvoiceDialog(
                                     )
                                 )
                             }
-                            if (tax > 0.0) {
+                            if (tax > BigDecimal.ZERO) {
                                 add(
                                     LedgerEntryEntity(
                                         kind = "ضريبة مشتريات قابلة للاسترداد",

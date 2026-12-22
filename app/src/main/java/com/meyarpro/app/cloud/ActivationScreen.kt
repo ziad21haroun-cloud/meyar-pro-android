@@ -130,7 +130,7 @@ internal fun ActivationScreen(
                 }
             }
 
-            Text("رقم الجهاز الفعلي (Android ID)", modifier = Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold)
+            Text("معرّف الجهاز", modifier = Modifier.fillMaxWidth(), fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = deviceId ?: "تعذر قراءة معرّف Android",
                 onValueChange = {},
@@ -153,9 +153,9 @@ internal fun ActivationScreen(
                     if (deviceId == null) {
                         message = "تعذر قراءة معرّف Android على هذا الجهاز"
                     } else if (!SupabaseApi.configured) {
-                        message = "اتصال Supabase غير مُهيأ؛ أضف SUPABASE_URL وSUPABASE_PUBLISHABLE_KEY أو SUPABASE_ANON_KEY."
+                        message = "خدمة التحقق غير متاحة حاليًا. يمكنك استخدام التطبيق محليًا."
                     } else if (!SupabaseApi.licenseConfigured) {
-                        message = "تم إعداد Supabase، لكن التحقق من الترخيص يحتاج LICENSE_PUBLIC_JWK."
+                        message = "خدمة التحقق غير متاحة حاليًا. حاول مرة أخرى لاحقًا."
                     } else if (session.value == null) {
                         onLogin()
                     } else {
@@ -208,7 +208,7 @@ internal fun ActivationScreen(
                             Uri.parse("https://wa.me/${DeveloperContact.PHONE}?text=$text")
                         )
                         runCatching { context.startActivity(intent) }
-                            .onFailure { message = "تعذر فتح واتساب: ${it.message.orEmpty()}" }
+                            .onFailure { message = "تعذر فتح واتساب على هذا الجهاز." }
                     }
                 }
             ) { Text("طلب اشتراك أو تفعيل عبر واتساب", color = Color.White) }

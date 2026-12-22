@@ -1,22 +1,24 @@
 package com.meyarpro.app.data
 
-import androidx.room.Entity
 import androidx.room.ColumnInfo
+import androidx.room.Entity
 import androidx.room.PrimaryKey
+import java.math.BigDecimal
 import java.util.UUID
 
-@Entity(tableName = "accounts")
-data class AccountEntity(
+@Entity(tableName = "items")
+data class ItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val phone: String = "",
-    val type: String,
-    val creditLimit: Double = 0.0,
-    val defaultCashBox: String = "",
-    val messageMethod: String = "واتساب",
-    val sendTiming: String = "بعد التأكيد",
-    val openingBalance: Double = 0.0,
-    val notes: String = "",
+    @ColumnInfo(defaultValue = "'YER'") val currency: String = "YER",
+    val barcode: String = "",
+    val purchasePrice: BigDecimal = BigDecimal.ZERO,
+    val retailPrice: BigDecimal = BigDecimal.ZERO,
+    val wholesalePrice: BigDecimal = BigDecimal.ZERO,
+    val baseUnit: String = "حبة",
+    val expiryMillis: Long? = null,
+    val imagePath: String = "",
+    val minStock: Double = 0.0,
     val updatedAt: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString(),
@@ -24,32 +26,26 @@ data class AccountEntity(
     @ColumnInfo(defaultValue = "''") val operationId: String = UUID.randomUUID().toString()
 )
 
-@Entity(tableName = "cash_boxes")
-data class CashBoxEntity(
+@Entity(tableName = "warehouses")
+data class WarehouseEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val currency: String = "YER",
-    val openingBalance: Double = 0.0,
-    val updatedAt: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString(),
     @ColumnInfo(defaultValue = "''") val deviceId: String = "",
     @ColumnInfo(defaultValue = "''") val operationId: String = UUID.randomUUID().toString()
 )
 
-@Entity(tableName = "ledger_entries")
-data class LedgerEntryEntity(
+@Entity(tableName = "stock_movements")
+data class StockMovementEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val itemId: Long,
+    val warehouseId: Long,
+    val quantity: Double,
+    val unitCost: BigDecimal,
     val kind: String,
-    val accountName: String = "",
-    val counterpartyName: String = "",
-    val cashBoxName: String = "",
-    val amount: Double,
-    val currency: String = "YER",
-    val exchangeRate: Double = 1.0,
-    val description: String = "",
-    val debit: Double = 0.0,
-    val credit: Double = 0.0,
+    val referenceId: Long = 0,
     val dateMillis: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
@@ -58,26 +54,38 @@ data class LedgerEntryEntity(
     @ColumnInfo(defaultValue = "''") val operationId: String = UUID.randomUUID().toString()
 )
 
-@Entity(tableName = "journal_headers")
-data class JournalHeaderEntity(
+@Entity(tableName = "invoices")
+data class InvoiceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val description: String,
+    val type: String,
+    @ColumnInfo(defaultValue = "'YER'") val currency: String = "YER",
+    val partyName: String = "",
+    val warehouseId: Long = 0,
+    val subtotal: BigDecimal,
+    val discountAmount: BigDecimal = BigDecimal.ZERO,
+    val taxAmount: BigDecimal = BigDecimal.ZERO,
+    val total: BigDecimal,
+    val paidAmount: BigDecimal = BigDecimal.ZERO,
+    val status: String = "مسودة",
     val dateMillis: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
+    val deletedAt: Long? = null,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString(),
     @ColumnInfo(defaultValue = "''") val deviceId: String = "",
     @ColumnInfo(defaultValue = "''") val operationId: String = UUID.randomUUID().toString()
 )
 
-@Entity(tableName = "journal_lines")
-data class JournalLineEntity(
+@Entity(tableName = "invoice_lines")
+data class InvoiceLineEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val journalId: Long,
-    val accountName: String,
-    val side: String,
-    val amount: Double,
-    val currency: String = "YER",
+    val invoiceId: Long,
+    val itemId: Long,
+    val quantity: Double,
+    val unitPrice: BigDecimal,
+    val costPrice: BigDecimal,
+    val discountAmount: BigDecimal = BigDecimal.ZERO,
+    val taxAmount: BigDecimal = BigDecimal.ZERO,
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString(),

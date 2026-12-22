@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import java.math.BigDecimal
 import java.util.UUID
 
 @Dao
@@ -191,22 +192,19 @@ interface AccountingDao {
         val operationId = entries.first().operationId
         require(entries.all { entry ->
             entry.operationId == operationId &&
-                entry.amount > 0.0 &&
-                entry.amount.isFinite() &&
+                entry.amount > BigDecimal.ZERO &&
                 entry.currency.isNotBlank() &&
-                entry.debit.isFinite() &&
-                entry.credit.isFinite() &&
-                entry.debit >= 0.0 &&
-                entry.credit >= 0.0 &&
-                (entry.debit > 0.0).xor(entry.credit > 0.0) &&
-                entry.amount == (if (entry.debit > 0.0) entry.debit else entry.credit)
+                entry.debit >= BigDecimal.ZERO &&
+                entry.credit >= BigDecimal.ZERO &&
+                (entry.debit > BigDecimal.ZERO).xor(entry.credit > BigDecimal.ZERO) &&
+                Money.exact(entry.amount).compareTo(
+                    if (entry.debit > BigDecimal.ZERO) entry.debit else entry.credit
+                ) == 0
         }) {
             "تحقق من مبلغ وجهة كل طرف ورقم العملية"
         }
         val balanced = entries.groupBy { it.currency }.all { (_, currencyEntries) ->
-            val debit = currencyEntries.sumOf { it.debit }
-            val credit = currencyEntries.sumOf { it.credit }
-            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+            Money.isExactlyBalanced(currencyEntries.map { it.debit }, currencyEntries.map { it.credit })
         }
         require(balanced) { "القيد غير متوازن لكل عملة" }
         insertLedgerEntries(entries)
@@ -227,32 +225,32 @@ interface AccountingDao {
         ) {
             "يجب تحديد مصدر ووجهة مختلفين للعملية"
         }
-        require(sourceEntry.credit > 0.0 && sourceEntry.credit.isFinite() &&
-            sourceEntry.debit == 0.0 && sourceEntry.amount == sourceEntry.credit
+        require(sourceEntry.credit > BigDecimal.ZERO &&
+            sourceEntry.debit.compareTo(BigDecimal.ZERO) == 0 && sourceEntry.amount == sourceEntry.credit
         ) {
             "يجب تسجيل مبلغ المصدر كطرف دائن"
         }
-        require(destinationEntry.debit > 0.0 && destinationEntry.debit.isFinite() &&
-            destinationEntry.credit == 0.0 && destinationEntry.amount == destinationEntry.debit
+        require(destinationEntry.debit > BigDecimal.ZERO &&
+            destinationEntry.credit.compareTo(BigDecimal.ZERO) == 0 && destinationEntry.amount == destinationEntry.debit
         ) {
             "يجب تسجيل مبلغ الوجهة كطرف مدين"
         }
         require(sourceEntry.currency.isNotBlank() && destinationEntry.currency.isNotBlank())
         val expectedDestinationAmount = if (sourceEntry.currency == destinationEntry.currency) {
-            require(sourceEntry.exchangeRate == 1.0) {
+            require(sourceEntry.exchangeRate.compareTo(BigDecimal.ONE) == 0) {
                 "لا يُسمح بسعر صرف مختلف عند استخدام العملة نفسها"
             }
             sourceEntry.credit
         } else {
-            require(sourceEntry.exchangeRate > 0.0 && sourceEntry.exchangeRate.isFinite()) {
+            require(sourceEntry.exchangeRate > BigDecimal.ZERO) {
                 "سعر الصرف يجب أن يكون موجباً وصالحاً"
             }
             sourceEntry.credit * sourceEntry.exchangeRate
         }
         require(
-            expectedDestinationAmount.isFinite() &&
-                kotlin.math.abs(expectedDestinationAmount - destinationEntry.debit) <=
-                maxOf(0.000001, expectedDestinationAmount * 0.000001)
+            Money.of(expectedDestinationAmount, destinationEntry.currency).compareTo(
+                    Money.of(destinationEntry.debit, destinationEntry.currency)
+                ) == 0
         ) {
             "مبلغا طرفي العملية غير متوازنين وفق سعر الصرف"
         }
@@ -269,8 +267,8 @@ interface AccountingDao {
                     cashBoxName = "",
                     amount = sourceEntry.credit,
                     debit = sourceEntry.credit,
-                    credit = 0.0,
-                    exchangeRate = 1.0
+                    credit = BigDecimal.ZERO,
+                    exchangeRate = BigDecimal.ONE
                 ),
                 destinationEntry.copy(
                     kind = "مقاصة صرف عملات",
@@ -278,9 +276,9 @@ interface AccountingDao {
                     counterpartyName = destinationEntry.accountName,
                     cashBoxName = "",
                     amount = destinationEntry.debit,
-                    debit = 0.0,
+                    debit = BigDecimal.ZERO,
                     credit = destinationEntry.debit,
-                    exchangeRate = 1.0
+                    exchangeRate = BigDecimal.ONE
                 )
             )
         }
@@ -296,24 +294,21 @@ interface AccountingDao {
     ): Long {
         require(ledgerEntries.isNotEmpty()) { "الفاتورة تحتاج إلى قيود محاسبية" }
         require(ledgerEntries.all { entry ->
-            val hasDebit = entry.debit > 0.0
-            val hasCredit = entry.credit > 0.0
-            entry.amount > 0.0 &&
-                entry.amount.isFinite() &&
+            val hasDebit = entry.debit > BigDecimal.ZERO
+            val hasCredit = entry.credit > BigDecimal.ZERO
+            entry.amount > BigDecimal.ZERO &&
                 entry.currency.isNotBlank() &&
-                entry.debit.isFinite() &&
-                entry.credit.isFinite() &&
-                entry.debit >= 0.0 &&
-                entry.credit >= 0.0 &&
+                entry.debit >= BigDecimal.ZERO &&
+                entry.credit >= BigDecimal.ZERO &&
                 hasDebit.xor(hasCredit) &&
-                entry.amount == (if (hasDebit) entry.debit else entry.credit)
+                Money.exact(entry.amount).compareTo(
+                    if (hasDebit) entry.debit else entry.credit
+                ) == 0
         }) {
             "يجب أن يحتوي كل سطر محاسبي على مبلغ صالح في جهة واحدة فقط"
         }
         val balanced = ledgerEntries.groupBy { it.currency }.all { (_, currencyEntries) ->
-            val debit = currencyEntries.sumOf { it.debit }
-            val credit = currencyEntries.sumOf { it.credit }
-            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+            Money.isExactlyBalanced(currencyEntries.map { it.debit }, currencyEntries.map { it.credit })
         }
         require(balanced) { "قيود الفاتورة غير متوازنة" }
 
@@ -483,6 +478,14 @@ interface AccountingDao {
     @Query("SELECT * FROM ledger_entries WHERE deleted = 0 AND accountName = :accountName ORDER BY dateMillis DESC")
     fun observeEntriesForAccount(accountName: String): Flow<List<LedgerEntryEntity>>
 
+    @Query(
+        "SELECT * FROM ledger_entries WHERE deleted = 0 AND " +
+            "(accountId = :accountId OR (accountId IS NULL AND accountName = :accountName " +
+            "AND (SELECT COUNT(*) FROM accounts WHERE name = :accountName) = 1)) " +
+            "ORDER BY dateMillis DESC"
+    )
+    fun observeEntriesForAccountId(accountId: String, accountName: String): Flow<List<LedgerEntryEntity>>
+
     @Insert
     suspend fun insertEntry(entry: LedgerEntryEntity): Long
 
@@ -498,16 +501,17 @@ interface AccountingDao {
         require(lines.all {
             it.accountName.isNotBlank() &&
                 it.side in setOf("مدين", "دائن") &&
-                it.amount > 0.0 &&
-                it.amount.isFinite() &&
-                it.currency.isNotBlank()
+                it.amount > BigDecimal.ZERO &&
+                it.currency.isNotBlank() &&
+                !it.accountId.isNullOrBlank()
         }) {
             "تحقق من الحساب والجهة والمبلغ والعملة في كل سطر"
         }
         val balanced = lines.groupBy { it.currency }.all { (_, currencyLines) ->
-            val debit = currencyLines.filter { it.side == "مدين" }.sumOf { it.amount }
-            val credit = currencyLines.filter { it.side == "دائن" }.sumOf { it.amount }
-            kotlin.math.abs(debit - credit) <= maxOf(0.000001, maxOf(debit, credit) * 0.000001)
+            Money.isExactlyBalanced(
+                currencyLines.filter { it.side == "مدين" }.map { it.amount },
+                currencyLines.filter { it.side == "دائن" }.map { it.amount }
+            )
         }
         require(balanced) { "يجب توازن مجموع المدين والدائن لكل عملة" }
 
@@ -525,11 +529,12 @@ interface AccountingDao {
             LedgerEntryEntity(
                 kind = "قيد يومي",
                 accountName = line.accountName,
+                accountId = line.accountId,
                 amount = line.amount,
                 currency = line.currency,
                 description = header.description,
-                debit = if (line.side == "مدين") line.amount else 0.0,
-                credit = if (line.side == "دائن") line.amount else 0.0,
+                debit = if (line.side == "مدين") line.amount else BigDecimal.ZERO,
+                credit = if (line.side == "دائن") line.amount else BigDecimal.ZERO,
                 dateMillis = header.dateMillis,
                 deleted = line.deleted,
                 updatedAt = line.updatedAt,

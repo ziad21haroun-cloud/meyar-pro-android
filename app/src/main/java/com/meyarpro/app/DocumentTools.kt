@@ -124,6 +124,14 @@ internal fun shareText(context: Context, title: String, text: String) {
     context.startActivity(Intent.createChooser(intent, title))
 }
 
+internal fun shareApplicationLink(context: Context) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, "https://play.google.com/store/apps/details?id=com.meyarpro.app")
+    }
+    context.startActivity(Intent.createChooser(intent, "مشاركة معيار برو"))
+}
+
 internal suspend fun createLocalBackup(context: Context, database: MeyarDatabase): File =
     withContext(Dispatchers.IO) {
         val sqlite = database.openHelper.writableDatabase
