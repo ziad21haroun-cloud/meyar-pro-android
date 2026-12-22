@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MeyarPro" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">@font/ibm_plex_sans_arabic_regular</item>
+        <item name="android:colorAccent">#6AD1B2</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#0E1513</item>
+        <item name="android:navigationBarColor">#0E1513</item>
+    </style>
+</resources>
