@@ -423,6 +423,8 @@ private fun itemJson(a: ItemEntity) = JSONObject()
     .put("retail_price", a.retailPrice).put("wholesale_price", a.wholesalePrice)
     .put("base_unit", a.baseUnit).put("expiry_millis", a.expiryMillis ?: JSONObject.NULL)
     .put("image_path", a.imagePath).put("min_stock", a.minStock)
+    .put("secondary_unit", a.secondaryUnit).put("units_per_secondary", a.unitsPerSecondary)
+    .put("secondary_retail_price", a.secondaryRetailPrice).put("secondary_wholesale_price", a.secondaryWholesalePrice)
 
 private fun warehouseJson(a: WarehouseEntity) = JSONObject().put("name", a.name)
 
@@ -480,7 +482,9 @@ private fun JSONObject.journalLine(id: Long, journalId: Long, syncId: String, up
 private fun JSONObject.item(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     ItemEntity(id, optString("name"), optString("currency", "YER"), optString("barcode"), optDecimal("purchase_price"), optDecimal("retail_price"),
         optDecimal("wholesale_price"), optString("base_unit"), optNullableLong("expiry_millis"),
-        optString("image_path"), optDouble("min_stock"), updated, deleted, syncId, device, operationId)
+        optString("image_path"), optDouble("min_stock"), updated, deleted, syncId, device, operationId,
+        optString("secondary_unit", "كرتون"), optDouble("units_per_secondary", 1.0).let { if (it > 0) it else 1.0 },
+        optDecimal("secondary_retail_price"), optDecimal("secondary_wholesale_price"))
 
 private fun JSONObject.warehouse(id: Long, syncId: String, updated: Long, deleted: Boolean, device: String, operationId: String) =
     WarehouseEntity(id, optString("name"), deleted, updated, syncId, device, operationId)
