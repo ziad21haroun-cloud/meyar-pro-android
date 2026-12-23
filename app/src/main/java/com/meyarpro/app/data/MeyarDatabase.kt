@@ -1,4 +1,4 @@
-package com.meyarpro.app
+package com.meyarpro.app.data
 
 import android.content.Context
 import androidx.room.Database
