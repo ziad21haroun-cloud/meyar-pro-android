@@ -210,27 +210,31 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashReporter.install(this)
         super.onCreate(savedInstanceState)
-        Locale.setDefault(Locale.forLanguageTag("ar-YE-u-nu-latn"))
+        runCatching { Locale.setDefault(Locale.forLanguageTag("ar-YE-u-nu-latn")) }
         val db = MeyarDatabase.create(this)
         if (SupabaseApi.configured) {
-            SyncScheduler.schedule(this)
+            runCatching { SyncScheduler.schedule(this) }
         }
         val backupSettings = getSharedPreferences("meyar_backup", MODE_PRIVATE)
         if (backupSettings.getBoolean("auto_drive_backup", false) &&
             backupSettings.getString("drive_tree_uri", null) != null
         ) {
-            GoogleDriveBackupScheduler.schedule(this)
+            runCatching { GoogleDriveBackupScheduler.schedule(this) }
         }
         setContent {
             val themeSettings = getSharedPreferences("meyar_settings", MODE_PRIVATE)
             var themeMode by remember {
                 mutableStateOf(themeSettings.getString("theme_mode", "أخضر") ?: "أخضر")
             }
+            var pendingCrashReport by remember {
+                mutableStateOf(CrashReporter.readLastCrash(this@MainActivity))
+            }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 MeyarTheme(themeMode = themeMode) {
-                    val isDark = themeMode == "داكن" ||
-                        (themeMode == "تلقائي" && androidx.compose.foundation.isSystemInDarkTheme())
+                    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+                    val isDark = themeMode == "داكن" || (themeMode == "تلقائي" && systemDark)
                     androidx.compose.runtime.SideEffect {
                         val barColor = if (isDark) android.graphics.Color.parseColor("#0A110F")
                         else android.graphics.Color.parseColor("#F2F6F5")
@@ -242,7 +246,15 @@ class MainActivity : ComponentActivity() {
                         insetsController.isAppearanceLightStatusBars = !isDark
                         insetsController.isAppearanceLightNavigationBars = !isDark
                     }
-                    MeyarApp(db = db, onThemeChanged = { themeMode = it })
+                    val crashText = pendingCrashReport
+                    if (crashText != null) {
+                        CrashRecoveryScreen(
+                            report = crashText,
+                            onContinue = { pendingCrashReport = null }
+                        )
+                    } else {
+                        MeyarApp(db = db, onThemeChanged = { themeMode = it })
+                    }
                 }
             }
         }
@@ -263,16 +275,17 @@ private val accountCards = listOf(
     AccountCard("الديون", "◈"), AccountCard("الصرفيات", "↗"), AccountCard("أخرى", "⋯")
 )
 private val drawerSections = listOf(
-    DrawerSection("عام", listOf("لوحة المعلومات", "البيانات الشخصية", "تصميم المستندات والمعاينة", "الفروع والموظفون", "الإعدادات")),
-    DrawerSection("المخازن", listOf("الكاشير", "المخازن", "تقارير الربح", "الأصناف")),
-    DrawerSection("الحسابات", listOf("دليل الحسابات", "العملات")),
+    DrawerSection("عام", listOf("لوحة المعلومات", "الإشعارات", "البيانات الشخصية", "تصميم المستندات والمعاينة", "الفروع والموظفون", "سجل التعديلات", "الإعدادات")),
+    DrawerSection("المخازن", listOf("الكاشير", "المخازن", "تقارير الربح", "الأصناف", "محلات الهواتف والصيانة")),
+    DrawerSection("الحسابات والتقارير", listOf("دليل الحسابات", "المصروفات والرواتب", "الميزانية العمومية", "أعمار الديون", "تصدير واستيراد Excel", "العملات")),
     DrawerSection("النسخ الاحتياطي", listOf("حفظ نسخة على الهاتف", "حفظ نسخة على تلجرام", "مشاركة نسخة", "جوجل درايف")),
     DrawerSection("أخرى", listOf("الحساب السحابي", "خادم الويب المحلي (الكمبيوتر)", "تفعيل التطبيق", "مقترحات", "شروط الخدمة", "سياسة الخصوصية", "تواصل معنا", "تحديث التطبيق", "مشاركة التطبيق", "قيّم التطبيق"))
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 private fun parentScreenFor(screen: String): String = when (screen) {
-    "الفروع والموظفون" -> "الإعدادات"
+    "الفروع والموظفون", "سجل التعديلات" -> "الإعدادات"
+    "الميزانية العمومية", "أعمار الديون", "تصدير واستيراد Excel" -> "لوحة المعلومات"
     else -> "الرئيسية"
 }
 
@@ -284,6 +297,7 @@ private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
     var appLockEnabled by remember { mutableStateOf(AppLockSettings.isEnabled(context)) }
     var biometricEnabled by remember { mutableStateOf(AppLockSettings.isBiometricEnabled(context)) }
     var isLocked by remember { mutableStateOf(appLockEnabled) }
+    var activeStaffRole by remember { mutableStateOf(ActiveBranchAndStaffPrefs.activeStaffRole(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         delay(1_200)
@@ -307,6 +321,19 @@ private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
+    fun navigateIfAllowed(target: String) {
+        activeStaffRole = ActiveBranchAndStaffPrefs.activeStaffRole(context)
+        if (!RolePermissions.canAccess(activeStaffRole, target)) {
+            android.widget.Toast.makeText(
+                context,
+                "غير مصرح لدور ($activeStaffRole) بفتح: $target",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        screen = target
+    }
+
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
     }
@@ -321,7 +348,11 @@ private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
             ModalDrawerSheet(modifier = Modifier.width(310.dp), drawerContainerColor = MaterialTheme.colorScheme.surface) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Image(painterResource(R.drawable.ic_meyar_logo), null, Modifier.size(52.dp))
-                    Column { Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 19.sp); Text("الإصدار 1.0.0", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
+                    Column {
+                        Text("معيار برو", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                        Text("${ActiveBranchAndStaffPrefs.activeStaffName(context)} • $activeStaffRole", color = MaterialTheme.colorScheme.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(ActiveBranchAndStaffPrefs.activeBranchName(context), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                    }
                 }
                 LazyColumn {
                     drawerSections.forEach { section ->
@@ -337,11 +368,15 @@ private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     val appUri = android.net.Uri.parse(
                                         "https://play.google.com/store/apps/details?id=com.meyarpro.app"
                                     )
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, appUri))
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, appUri))
+                                    }.onFailure {
+                                        android.widget.Toast.makeText(context, "تعذر فتح متجر التطبيقات", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                     scope.launch { drawerState.close() }
                                     return@NavigationDrawerItem
                                 }
-                                screen = when (label) {
+                                val target = when (label) {
                                     "الإعدادات" -> "الإعدادات"
                                     "دليل الحسابات" -> "دليل الحسابات"
                                     "العملاء" -> "العملاء"
@@ -357,6 +392,7 @@ private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
                                     "الحساب السحابي" -> "الحساب السحابي"
                                     else -> label
                                 }
+                                navigateIfAllowed(target)
                                 scope.launch { drawerState.close() }
                             }, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
                         } }
@@ -399,9 +435,19 @@ private fun MeyarApp(db: MeyarDatabase, onThemeChanged: (String) -> Unit = {}) {
                 label = "meyar_screen_transition"
             ) { currentScreen ->
             when (currentScreen) {
-            "الرئيسية" -> MeyarHome(onMenu = { scope.launch { drawerState.open() } }, onNavigate = { screen = it }, db = db)
-            "لوحة المعلومات" -> ProfessionalDashboard(db, onBack = { screen = "الرئيسية" })
-            "الفروع والموظفون" -> BranchesAndRolesScreen(db, onBack = { screen = "الإعدادات" })
+            "الرئيسية" -> MeyarHome(onMenu = { scope.launch { drawerState.open() } }, onNavigate = { navigateIfAllowed(it) }, db = db)
+            "لوحة المعلومات" -> ProfessionalDashboard(db, onBack = { screen = "الرئيسية" }, onNavigate = { navigateIfAllowed(it) })
+            "الميزانية العمومية" -> BalanceSheetScreen(db, onBack = { screen = "لوحة المعلومات" })
+            "أعمار الديون" -> DebtAgingScreen(db, onBack = { screen = "لوحة المعلومات" })
+            "تصدير واستيراد Excel" -> CsvExchangeScreen(db, onBack = { screen = "لوحة المعلومات" })
+            "سجل التعديلات" -> AuditLogScreen(db, onBack = { screen = "الإعدادات" })
+            "المصروفات والرواتب" -> RecurringExpensesScreen(db, onBack = { screen = "الرئيسية" })
+            "الإشعارات" -> NotificationsHistoryScreen(db, onBack = { screen = "الرئيسية" })
+            "محلات الهواتف والصيانة" -> PhoneShopScreen(db, onBack = { screen = "الرئيسية" })
+            "الفروع والموظفون" -> BranchesAndRolesScreen(db, onBack = {
+                activeStaffRole = ActiveBranchAndStaffPrefs.activeStaffRole(context)
+                screen = "الإعدادات"
+            })
             "الحساب السحابي" -> CloudAccountScreen(onBack = { screen = "الرئيسية" })
             "تفعيل التطبيق" -> ActivationScreen(onBack = { screen = "الرئيسية" })
             "تحديث التطبيق" -> UpdateScreen(onBack = { screen = "الرئيسية" })
@@ -1235,13 +1281,14 @@ private fun VoucherDialog(
                         onClick = {
                     val account = selectedAccount
                     val value = parseLocalizedDecimal(amount)
+                    val box = selectedCashBox
                     if (account == null || value == null || value <= BigDecimal.ZERO) {
                         error = "اختر حساباً وأدخل مبلغاً صحيحاً"
-                    } else if (!cashBoxCurrencyMatches) {
+                    } else if (!cashBoxCurrencyMatches || box == null) {
                         error = "اختر صندوقاً مسجلاً بالعملة نفسها"
                     } else {
                         side = "عليه"
-                        onSave(type, account, value, "عليه", cashBox, selectedCashBox!!.currency, description, dateMillis)
+                        onSave(type, account, value, "عليه", cashBox, box.currency, description, dateMillis)
                     }
                         }
                     ) { Text("عليه") }
@@ -1255,13 +1302,14 @@ private fun VoucherDialog(
                         onClick = {
                             val account = selectedAccount
                             val value = parseLocalizedDecimal(amount)
+                            val box = selectedCashBox
                             if (account == null || value == null || value <= BigDecimal.ZERO) {
                                 error = "اختر حساباً وأدخل مبلغاً صحيحاً"
-                            } else if (!cashBoxCurrencyMatches) {
+                            } else if (!cashBoxCurrencyMatches || box == null) {
                                 error = "اختر صندوقاً مسجلاً بالعملة نفسها"
                             } else {
                                 side = "له"
-                                onSave(type, account, value, "له", cashBox, selectedCashBox!!.currency, description, dateMillis)
+                                onSave(type, account, value, "له", cashBox, box.currency, description, dateMillis)
                             }
                         }
                     ) { Text("له") }
@@ -2394,43 +2442,31 @@ private fun AccountDialog(
     }
     var showCashBoxes by remember { mutableStateOf(false) }
     var showExplanation by remember { mutableStateOf(false) }
-    val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.query(
-                    uri,
-                    arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME),
-                    null,
-                    null,
-                    null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val contactId = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID))
-                        name = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)).orEmpty()
-                        context.contentResolver.query(
-                            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-                            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                            arrayOf(contactId),
-                            null
-                        )?.use { phones ->
-                            if (phones.moveToFirst()) {
-                                phone = phones.getString(
-                                    phones.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                                ).orEmpty()
-                            }
-                        }
-                    }
+    val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    name = cursor.getString(
+                        cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    ).orEmpty()
+                    phone = cursor.getString(
+                        cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    ).orEmpty()
                 }
-            }.onFailure {
-                android.widget.Toast.makeText(context, "تعذر قراءة جهة الاتصال: ${it.message.orEmpty()}", android.widget.Toast.LENGTH_LONG).show()
             }
+        }.onFailure {
+            android.widget.Toast.makeText(context, "تعذر قراءة جهة الاتصال: ${it.message.orEmpty()}", android.widget.Toast.LENGTH_LONG).show()
         }
-    }
-
-    val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) contactPicker.launch(null)
-        else android.widget.Toast.makeText(context, "اسمح للتطبيق بالوصول لجهات الاتصال من إعدادات الجوال", android.widget.Toast.LENGTH_LONG).show()
     }
 
     Dialog(
@@ -4634,7 +4670,11 @@ private fun SimpleScreen(title: String, db: MeyarDatabase, onBack: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
+private fun ProfessionalDashboard(
+    db: MeyarDatabase,
+    onBack: () -> Unit,
+    onNavigate: (String) -> Unit = {}
+) {
     val context = LocalContext.current
     val dao = remember(db) { db.accountingDao() }
     val invoices by dao.observeInvoices().collectAsState(initial = emptyList())
@@ -4687,6 +4727,9 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
             items = items,
             stockMovements = stockMovements
         )
+    }
+    val monthlyPoints = remember(selectedCurrency, invoices, entries) {
+        computeMonthlySalesSeries(selectedCurrency, invoices, entries, months = 6)
     }
 
     Scaffold(
@@ -4805,6 +4848,60 @@ private fun ProfessionalDashboard(db: MeyarDatabase, onBack: () -> Unit) {
                 }
             }
             item {
+                MonthlyBarChartCard(
+                    title = "المبيعات والمصروفات (آخر 6 أشهر)",
+                    currency = selectedCurrency,
+                    points = monthlyPoints
+                )
+            }
+            item {
+                Text("التقارير والأدوات المالية", fontWeight = FontWeight.Bold, color = MeyarGreen, fontSize = 15.sp)
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            onClick = { onNavigate("تقارير الربح") }
+                        ) {
+                            Icon(MeyarIcons.Chart, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("صافي الربح", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            onClick = { onNavigate("الميزانية العمومية") }
+                        ) {
+                            Icon(MeyarIcons.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("الميزانية والإقفال", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            onClick = { onNavigate("أعمار الديون") }
+                        ) {
+                            Icon(MeyarIcons.Debt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("أعمار الديون", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        androidx.compose.material3.OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            onClick = { onNavigate("تصدير واستيراد Excel") }
+                        ) {
+                            Icon(MeyarIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Excel / CSV", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            item {
                 Text(
                     "أداء المبيعات ($selectedCurrency): الشهر الحالي ${formatNumber(metrics.salesThisMonth)} مقابل ${formatNumber(metrics.salesPreviousMonth)} في الشهر السابق",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -4825,7 +4922,12 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
     var branchName by remember { mutableStateOf("") }
     var branchAddress by remember { mutableStateOf("") }
     var staffName by remember { mutableStateOf("") }
+    var staffPin by remember { mutableStateOf("") }
     var roleName by remember { mutableStateOf("كاشير") }
+    var activeBranchId by remember { mutableStateOf(ActiveBranchAndStaffPrefs.activeBranchId(context)) }
+    var activeStaffName by remember { mutableStateOf(ActiveBranchAndStaffPrefs.activeStaffName(context)) }
+    var activeStaffRole by remember { mutableStateOf(ActiveBranchAndStaffPrefs.activeStaffRole(context)) }
+    var showStaffSwitch by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -4838,13 +4940,36 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("الجلسة النشطة", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$activeStaffName ($activeStaffRole)", fontWeight = FontWeight.Bold)
+                            Text("الفرع: ${ActiveBranchAndStaffPrefs.activeBranchName(context)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Button(onClick = { showStaffSwitch = true }) {
+                            Text("تبديل الموظف", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
             item { Text("الفروع", fontWeight = FontWeight.Bold, color = MeyarGreen) }
             item {
                 OutlinedTextField(
                     value = branchName,
                     onValueChange = { branchName = it },
                     label = { Text("اسم الفرع") },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
             }
             item {
@@ -4852,7 +4977,8 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                     value = branchAddress,
                     onValueChange = { branchAddress = it },
                     label = { Text("عنوان الفرع") },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
             }
             item {
@@ -4863,21 +4989,23 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                         val deviceId = runCatching {
                             com.meyarpro.app.cloud.DeviceIdentity.get(context)
                         }.getOrDefault("")
+                        val cleanName = branchName.trim()
+                        val cleanAddress = branchAddress.trim()
                         scope.launch {
-                            dao.insertBranch(
-                                BranchEntity(
-                                    name = branchName.trim(),
-                                    address = branchAddress.trim(),
-                                    deviceId = deviceId
-                                )
+                            val newBranch = BranchEntity(
+                                name = cleanName,
+                                address = cleanAddress,
+                                deviceId = deviceId
                             )
+                            dao.insertBranch(newBranch)
                             dao.insertAuditLog(
                                 AuditLogEntity(
                                     action = "إضافة",
                                     entityType = "فرع",
-                                    entityId = branchName.trim(),
+                                    entityId = cleanName,
+                                    staffName = activeStaffName,
                                     deviceId = deviceId,
-                                    newValue = branchAddress.trim()
+                                    newValue = cleanAddress
                                 )
                             )
                         }
@@ -4886,25 +5014,53 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                     }
                 ) { Text("إضافة فرع") }
             }
-            items(branches) { branch ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(branch.name, fontWeight = FontWeight.Bold)
-                        if (branch.address.isNotBlank()) Text(branch.address, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            items(branches, key = { it.id }) { branch ->
+                val isSelected = activeBranchId == branch.syncId
+                Card(
+                    Modifier.fillMaxWidth().clickable {
+                        activeBranchId = branch.syncId
+                        ActiveBranchAndStaffPrefs.setActiveBranch(context, branch.syncId, branch.name)
+                        android.widget.Toast.makeText(context, "تم التبديل إلى فرع: ${branch.name}", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(branch.name, fontWeight = FontWeight.Bold)
+                            if (branch.address.isNotBlank()) Text(branch.address, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        Text(
+                            if (isSelected) "الفرع النشط ✓" else "تفعيل",
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
-            item { Text("الموظفون والصلاحيات", fontWeight = FontWeight.Bold, color = MeyarGreen) }
+            item { Text("الموظفون والصلاحيات (PIN)", fontWeight = FontWeight.Bold, color = MeyarGreen) }
             item {
                 OutlinedTextField(
                     value = staffName,
                     onValueChange = { staffName = it },
                     label = { Text("اسم الموظف") },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
             }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = staffPin,
+                    onValueChange = { staffPin = normalizeNumericInput(it).take(8) },
+                    label = { Text("رمز PIN للدخول (4-8 أرقام، اختياري)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
+            item {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("مدير", "محاسب", "كاشير", "مخزن").forEach { role ->
                         FilterChip(
                             selected = roleName == role,
@@ -4916,17 +5072,20 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
             }
             item {
                 Button(
-                    enabled = staffName.trim().isNotBlank(),
+                    enabled = staffName.trim().isNotBlank() && (staffPin.isEmpty() || staffPin.length in 4..8),
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         val deviceId = runCatching {
                             com.meyarpro.app.cloud.DeviceIdentity.get(context)
                         }.getOrDefault("")
+                        val cleanName = staffName.trim()
+                        val pinHash = if (staffPin.length in 4..8) StaffPinCrypto.hashPin(staffPin) else ""
                         scope.launch {
                             dao.insertStaffRole(
                                 StaffRoleEntity(
-                                    staffName = staffName.trim(),
+                                    staffName = cleanName,
                                     role = roleName,
+                                    pinHash = pinHash,
                                     deviceId = deviceId
                                 )
                             )
@@ -4934,26 +5093,50 @@ private fun BranchesAndRolesScreen(db: MeyarDatabase, onBack: () -> Unit) {
                                 AuditLogEntity(
                                     action = "إضافة صلاحية",
                                     entityType = "موظف",
-                                    entityId = staffName.trim(),
-                                    staffName = staffName.trim(),
+                                    entityId = cleanName,
+                                    staffName = activeStaffName,
                                     deviceId = deviceId,
-                                    newValue = roleName
+                                    newValue = if (pinHash.isNotEmpty()) "$roleName (محمي بـ PIN)" else roleName
                                 )
                             )
                         }
                         staffName = ""
+                        staffPin = ""
                     }
                 ) { Text("حفظ الموظف والصلاحية") }
             }
-            items(roles) { role ->
+            items(roles, key = { it.id }) { role ->
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(role.staffName, fontWeight = FontWeight.Bold)
-                        Text(role.role, color = MeyarGreen)
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text(role.staffName, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${role.role} ${if (role.pinHash.isNotBlank()) "• محمي بـ PIN" else "• بدون PIN"}",
+                                color = MeyarGreen,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (activeStaffName == role.staffName) {
+                            Text("نشط", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showStaffSwitch) {
+        StaffLoginDialog(
+            roles = roles,
+            onDismiss = { showStaffSwitch = false },
+            onAuthenticated = { staff ->
+                activeStaffName = staff.staffName
+                activeStaffRole = staff.role
+                ActiveBranchAndStaffPrefs.setActiveStaff(context, staff.staffName, staff.role)
+                showStaffSwitch = false
+                android.widget.Toast.makeText(context, "تم تسجيل دخول: ${staff.staffName} (${staff.role})", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 }
 

@@ -385,6 +385,7 @@ internal object MeyarIcons {
         "الإشعارات" -> Bell
         "الميزانية العمومية" -> Chart
         "أعمار الديون" -> Debt
+        "تصدير واستيراد Excel" -> Download
         "إقفال السنة المالية" -> Lock
         "محلات الهواتف والصيانة" -> Phone
         else -> ChevronLeft

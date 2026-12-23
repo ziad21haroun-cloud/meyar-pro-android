@@ -406,6 +406,10 @@ internal fun BackupScreen(database: MeyarDatabase, onBack: () -> Unit) {
     var autoBackup by remember { mutableStateOf(backupPreferences.getBoolean("auto_drive_backup", false)) }
     var backupStatus by remember { mutableStateOf(backupPreferences.getString("drive_backup_status", "لم يتم إنشاء نسخة إلى Google Drive بعد") ?: "") }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
+    var showEncryptPasswordDialog by remember { mutableStateOf(false) }
+    var encryptPassword by remember { mutableStateOf("") }
+    var pendingDecryptUri by remember { mutableStateOf<Uri?>(null) }
+    var decryptPassword by remember { mutableStateOf("") }
     val driveFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -428,6 +432,14 @@ internal fun BackupScreen(database: MeyarDatabase, onBack: () -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) restoreUri = uri
+    }
+    val decryptPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            decryptPassword = ""
+            pendingDecryptUri = uri
+        }
     }
 
     Scaffold(
@@ -487,6 +499,23 @@ internal fun BackupScreen(database: MeyarDatabase, onBack: () -> Unit) {
             ) {
                 Text("مشاركة النسخة")
             }
+            Button(
+                enabled = !isWorking,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    encryptPassword = ""
+                    showEncryptPasswordDialog = true
+                }
+            ) {
+                Text("إنشاء نسخة مشفّرة بكلمة مرور (.meyar)")
+            }
+            androidx.compose.material3.OutlinedButton(
+                enabled = !isWorking,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { decryptPicker.launch(arrayOf("*/*")) }
+            ) {
+                Text("استعادة نسخة مشفّرة (.meyar)")
+            }
             backupPath?.let { Text("مسار النسخة:\n$it") }
             Text("يمكن اختيار تلجرام أو Google Drive من قائمة المشاركة إذا كان التطبيق مثبتاً.")
             Text("نسخ Google Drive التلقائي", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
@@ -537,6 +566,90 @@ internal fun BackupScreen(database: MeyarDatabase, onBack: () -> Unit) {
                 onClick = { restorePicker.launch(arrayOf("application/zip", "application/octet-stream")) }
             ) { Text("استعادة نسخة") }
         }
+    }
+
+    if (showEncryptPasswordDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showEncryptPasswordDialog = false },
+            title = { Text("تشفير النسخة الاحتياطية (AES-256)") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = encryptPassword,
+                    onValueChange = { encryptPassword = it },
+                    label = { Text("كلمة المرور (4 أحرف على الأقل)") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = encryptPassword.length >= 4 && !isWorking,
+                    onClick = {
+                        val pwd = encryptPassword
+                        showEncryptPasswordDialog = false
+                        isWorking = true
+                        scope.launch {
+                            try {
+                                val file = createEncryptedBackup(context, database, pwd)
+                                backupPath = file.absolutePath
+                                shareFile(context, file, "application/octet-stream", "مشاركة نسخة معيار برو المشفّرة")
+                                Toast.makeText(context, "تم إنشاء النسخة المشفّرة بنجاح", Toast.LENGTH_LONG).show()
+                            } catch (error: Exception) {
+                                showDocumentError(context, error)
+                            } finally {
+                                isWorking = false
+                            }
+                        }
+                    }
+                ) { Text("تشفير ومشاركة") }
+            },
+            dismissButton = { TextButton(onClick = { showEncryptPasswordDialog = false }) { Text("إلغاء") } }
+        )
+    }
+
+    pendingDecryptUri?.let { uri ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDecryptUri = null },
+            title = { Text("فك تشفير واستعادة النسخة") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = decryptPassword,
+                    onValueChange = { decryptPassword = it },
+                    label = { Text("أدخل كلمة مرور النسخة المشفّرة") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = decryptPassword.length >= 4 && !isWorking,
+                    onClick = {
+                        val pwd = decryptPassword
+                        pendingDecryptUri = null
+                        isWorking = true
+                        scope.launch {
+                            try {
+                                restoreEncryptedBackup(context, database, uri, pwd)
+                                Toast.makeText(context, "تمت استعادة النسخة المشفّرة. يعاد تشغيل التطبيق.", Toast.LENGTH_LONG).show()
+                                val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                                if (launchIntent != null) {
+                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                    context.startActivity(launchIntent)
+                                }
+                                (context as? android.app.Activity)?.finishAffinity()
+                            } catch (error: Exception) {
+                                showDocumentError(context, error)
+                            } finally {
+                                isWorking = false
+                            }
+                        }
+                    }
+                ) { Text("استعادة") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDecryptUri = null }) { Text("إلغاء") } }
+        )
     }
 
     restoreUri?.let { uri ->
