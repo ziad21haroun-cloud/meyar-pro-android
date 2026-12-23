@@ -15,25 +15,67 @@ if (propertiesFile.isFile) {
     }
 }
 
+val keystoreProperties = Properties()
+val keystoreFile = rootProject.file("keystore.properties")
+if (keystoreFile.isFile) {
+    keystoreFile.inputStream().use { input ->
+        keystoreProperties.load(input)
+    }
+}
+
 fun buildConfigValue(name: String): String {
     val raw = System.getenv(name) ?: projectProperties.getProperty(name, "")
     return "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
+fun signingValue(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.takeIf(String::isNotBlank)
+        ?: keystoreProperties.getProperty(propKey)?.takeIf(String::isNotBlank)
+
 android {
     namespace = "com.meyarpro.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.meyarpro.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField("String", "SUPABASE_URL", buildConfigValue("SUPABASE_URL"))
         buildConfigField("String", "SUPABASE_ANON_KEY", buildConfigValue("SUPABASE_ANON_KEY"))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigValue("SUPABASE_PUBLISHABLE_KEY"))
         buildConfigField("String", "LICENSE_PUBLIC_JWK", buildConfigValue("LICENSE_PUBLIC_JWK"))
+    }
+
+    val releaseStorePath = signingValue("KEYSTORE_PATH", "storeFile")
+    val releaseStorePassword = signingValue("KEYSTORE_PASSWORD", "storePassword")
+    val releaseKeyAlias = signingValue("KEY_ALIAS", "keyAlias")
+    val releaseKeyPassword = signingValue("KEY_PASSWORD", "keyPassword")
+
+    signingConfigs {
+        if (releaseStorePath != null && releaseStorePassword != null &&
+            releaseKeyAlias != null && releaseKeyPassword != null
+        ) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
 
     buildFeatures {
@@ -49,6 +91,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
