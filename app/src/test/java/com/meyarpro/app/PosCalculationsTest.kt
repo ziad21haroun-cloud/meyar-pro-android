@@ -79,8 +79,8 @@ class PosCalculationsTest {
         val bytes = ThermalPrinter.encodeRasterEscPos(width = 8, height = 2) { x, y ->
             (x == 0 && y == 0) || (x == 7 && y == 1)
         }
-        // ESC @ (2) + ESC a 1 (3) + GS v 0 0 xL xH yL yH (8) + 2 bytes pixels + feed/cut (7) = 20
-        assertEquals(20, bytes.size)
+        // ESC @ (2) + ESC a 1 (3) + GS v 0 0 xL xH yL yH (8) + 2 bytes pixels + feed/cut (7) = 22
+        assertEquals(22, bytes.size)
         assertEquals(0x1B.toByte(), bytes[0])
         assertEquals(0x40.toByte(), bytes[1])
         assertEquals(0x1D.toByte(), bytes[5]) // GS
