@@ -1,4 +1,4 @@
-package com.meyarpro.app.data
+package com.meyarpro.app
 
 import android.content.Context
 import androidx.room.Database
@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RepairOrderEntity::class
     ],
     version = 15,
-    exportSchema = true
+    exportSchema = false
 )
 @TypeConverters(MoneyConverters::class)
 abstract class MeyarDatabase : RoomDatabase() {
