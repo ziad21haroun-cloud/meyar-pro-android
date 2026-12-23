@@ -232,20 +232,15 @@ class MainActivity : ComponentActivity() {
                     val isDark = themeMode == "داكن" ||
                         (themeMode == "تلقائي" && androidx.compose.foundation.isSystemInDarkTheme())
                     androidx.compose.runtime.SideEffect {
-                        val barColor = if (isDark) android.graphics.Color.parseColor("#0E1513")
-                        else android.graphics.Color.parseColor("#F4F7F6")
+                        val barColor = if (isDark) android.graphics.Color.parseColor("#0A110F")
+                        else android.graphics.Color.parseColor("#F2F6F5")
                         @Suppress("DEPRECATION")
                         window.statusBarColor = barColor
                         @Suppress("DEPRECATION")
                         window.navigationBarColor = barColor
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            val flags = window.decorView.systemUiVisibility
-                            window.decorView.systemUiVisibility = if (isDark) {
-                                flags and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-                            } else {
-                                flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                            }
-                        }
+                        val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                        insetsController.isAppearanceLightStatusBars = !isDark
+                        insetsController.isAppearanceLightNavigationBars = !isDark
                     }
                     MeyarApp(db = db, onThemeChanged = { themeMode = it })
                 }
@@ -470,80 +465,415 @@ private fun MeyarHome(onMenu: () -> Unit, onNavigate: (String) -> Unit, db: Meya
     val licenseCanWrite = LicenseVerifier.canWrite(context)
     var showVoucher by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
-    val lowStockItems = items.filter { item ->
-        item.minStock > 0.0 &&
-            stockMovements.filter { it.itemId == item.id && !it.deleted }.sumOf { it.quantity } <= item.minStock
-    }
+    val lowStockItems = computeLowStockItems(items, stockMovements)
     val baseCurrency = getConfiguredCurrencies(context).first()
-    val debtAccounts = accounts.filter { account ->
-        preciseBalance(account.openingBalance, entries.filter {
-            (it.accountId == account.syncId ||
-                (it.accountId == null && accounts.count { row -> row.name == account.name } == 1 && it.accountName == account.name)) &&
-                it.currency == baseCurrency
-        }) > 0.0
+    val currencySuffix = currencyShortSuffix(baseCurrency)
+    val uniqueNames = accounts.groupingBy { it.name }.eachCount().filterValues { it == 1 }.keys
+    val baseEntries = entries.filter { !it.deleted && it.currency == baseCurrency }
+    var totalReceivables = BigDecimal.ZERO
+    var totalPayables = BigDecimal.ZERO
+    accounts.filter { !it.deleted }.forEach { account ->
+        val accEntries = baseEntries.filter { entryMatchesAccount(it, account, uniqueNames) }
+        val bal = preciseBalance(account.openingBalance, accEntries)
+        when (account.type) {
+            "عميل", "ديون", "الديون" -> {
+                if (bal.signum() > 0) totalReceivables = totalReceivables.add(bal)
+                else if (bal.signum() < 0) totalPayables = totalPayables.add(bal.abs())
+            }
+            "مورد" -> {
+                if (bal.signum() < 0) totalReceivables = totalReceivables.add(bal.abs())
+                else if (bal.signum() > 0) totalPayables = totalPayables.add(bal)
+            }
+        }
     }
+    val debtAccounts = accounts.filter { account ->
+        !account.deleted && preciseBalance(
+            account.openingBalance,
+            baseEntries.filter { entryMatchesAccount(it, account, uniqueNames) }
+        ).signum() > 0
+    }
+    val shopName = remember {
+        context.getSharedPreferences("meyar_personal", android.content.Context.MODE_PRIVATE)
+            .getString("shop_name_ar", "").orEmpty().ifBlank { "معيار برو" }
+    }
+    val heroStart = MaterialTheme.colorScheme.primary
+    val heroEnd = Color(
+        red = (heroStart.red * 0.62f).coerceIn(0f, 1f),
+        green = (heroStart.green * 0.68f).coerceIn(0f, 1f),
+        blue = (heroStart.blue * 0.72f).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+    val heroText = MaterialTheme.colorScheme.onPrimary
 
     val (warnBg, warnFg) = warningBannerColors()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { TopAppBar(title = { Text("معيار برو", fontWeight = FontWeight.Bold) }, navigationIcon = { IconButton(onClick = onMenu) { Icon(MeyarIcons.Menu, contentDescription = "القائمة") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface), actions = {
-            IconButton(onClick = { dialog = "إضافة سريعة" }) { Icon(MeyarIcons.Add, contentDescription = "إضافة سريعة") }
-            IconButton(onClick = { onNavigate("الحساب السحابي") }) { Icon(MeyarIcons.CloudSync, contentDescription = "الحساب السحابي") }
-            IconButton(onClick = { dialog = "الإشعارات" }) { Icon(MeyarIcons.Bell, contentDescription = "الإشعارات") }
-            IconButton(onClick = { onNavigate("البحث السريع") }) { Icon(MeyarIcons.Search, contentDescription = "البحث السريع") }
-        }) },
-        floatingActionButton = { FloatingActionButton(onClick = { dialog = "إضافة سريعة" }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(MeyarIcons.Add, contentDescription = "إضافة سريعة") } }
-    ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)) {
-            if (!licenseCanWrite) {
-                item { Card(onClick = { onNavigate("تفعيل التطبيق") }, colors = CardDefaults.cardColors(containerColor = warnBg), shape = RoundedCornerShape(14.dp)) { Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon(MeyarIcons.Warning, contentDescription = null, tint = warnFg); Text("لم يتم التفعيل حتى الآن", color = warnFg, fontWeight = FontWeight.Bold) } } }
-            }
-            item { Text("الوصول السريع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-            item { LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxWidth().height(252.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items(quickActions) { action -> Card(onClick = {
-                if (action.title == "سند جديد") showVoucher = true else if (action.title == "حوالة جديدة") onNavigate("حوالة جديدة") else if (action.title == "صرف عملات") onNavigate("صرف عملات") else onNavigate(action.title)
-            }, modifier = Modifier.height(76.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) { Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) { Icon(MeyarIcons.forQuickAction(action.title), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp)); Text(action.title, textAlign = TextAlign.Center, fontSize = 11.sp, maxLines = 1) } } } } }
-            item { Text("الأرصدة والحسابات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-            item { LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.fillMaxWidth().height(300.dp), userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(accountCards) { card -> AccountBalanceCard(card, accounts, entries) { onNavigate(if (card.title == "العملاء") "العملاء" else if (card.title == "الموردون") "الموردون" else if (card.title == "الموظفون") "الموظفون" else card.title) } } } }
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("الإصدار 1.0.0", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(
-                        "واتساب",
-                        color = MeyarGreen,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://wa.me/${DeveloperContact.PHONE}")
-                                    )
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            shopName,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (licenseCanWrite) "النظام المحاسبي السحابي • متصل" else "وضع المعاينة • غير مفعّل",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onMenu) {
+                        Icon(MeyarIcons.Menu, contentDescription = "القائمة")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                actions = {
+                    IconButton(onClick = { onNavigate("الحساب السحابي") }) {
+                        Icon(MeyarIcons.CloudSync, contentDescription = "الحساب السحابي", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { dialog = "الإشعارات" }) {
+                        Box {
+                            Icon(MeyarIcons.Bell, contentDescription = "الإشعارات")
+                            if (lowStockItems.isNotEmpty() || debtAccounts.isNotEmpty()) {
+                                Box(
+                                    Modifier
+                                        .size(8.dp)
+                                        .align(Alignment.TopEnd)
+                                        .background(MaterialTheme.colorScheme.error, CircleShape)
                                 )
                             }
                         }
-                    )
-                    Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(
-                        "تواصل معنا",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { onNavigate("تواصل معنا") }
-                    )
-                    Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    Text(
-                        "مقترحات",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { onNavigate("مقترحات") }
-                    )
+                    }
+                    IconButton(onClick = { onNavigate("البحث السريع") }) {
+                        Icon(MeyarIcons.Search, contentDescription = "البحث السريع")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { dialog = "إضافة سريعة" },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
+                Icon(MeyarIcons.Add, contentDescription = "إضافة سريعة", modifier = Modifier.size(26.dp))
+            }
+        }
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)
+        ) {
+            if (!licenseCanWrite) {
+                item {
+                    Card(
+                        onClick = { onNavigate("تفعيل التطبيق") },
+                        colors = CardDefaults.cardColors(containerColor = warnBg),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, warnFg.copy(alpha = 0.25f))
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(MeyarIcons.Warning, contentDescription = null, tint = warnFg)
+                            Column(Modifier.weight(1f)) {
+                                Text("لم يتم التفعيل حتى الآن", color = warnFg, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                Text("اضغط هنا لتفعيل النسخة الكاملة والبدء بالحفظ", color = warnFg.copy(alpha = 0.85f), fontSize = 11.sp)
+                            }
+                            Icon(MeyarIcons.ChevronLeft, contentDescription = null, tint = warnFg, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // Bold Executive Hero Summary Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(listOf(heroStart, heroEnd)))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    "الملخص المالي المباشر",
+                                    color = heroText.copy(alpha = 0.82f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    "العملة الأساسية: $baseCurrency",
+                                    color = heroText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                onClick = { onNavigate("لوحة المعلومات") },
+                                shape = RoundedCornerShape(20.dp),
+                                color = heroText.copy(alpha = 0.16f)
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(MeyarIcons.Dashboard, contentDescription = null, tint = heroText, modifier = Modifier.size(14.dp))
+                                    Text("لوحة المعلومات", color = heroText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = heroText.copy(alpha = 0.14f)
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("لك (مستحقات)", color = heroText.copy(alpha = 0.82f), fontSize = 11.sp)
+                                    Text(
+                                        "${formatNumber(totalReceivables)} $currencySuffix",
+                                        color = heroText,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = heroText.copy(alpha = 0.14f)
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("عليك (التزامات)", color = heroText.copy(alpha = 0.82f), fontSize = 11.sp)
+                                    Text(
+                                        "${formatNumber(totalPayables)} $currencySuffix",
+                                        color = heroText,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { onNavigate("الفواتير والكاشير") },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = heroText
+                            ) {
+                                Row(
+                                    Modifier.padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(MeyarIcons.Cart, contentDescription = null, tint = heroStart, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("كاشير سريع", color = heroStart, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                            Surface(
+                                onClick = { showVoucher = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = heroText.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, heroText.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    Modifier.padding(vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(MeyarIcons.Receipt, contentDescription = null, tint = heroText, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("سند جديد", color = heroText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("الوصول السريع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    if (lowStockItems.isNotEmpty()) {
+                        Surface(
+                            onClick = { onNavigate("الأصناف") },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Text(
+                                "نقص مخزون: ${lowStockItems.size}",
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxWidth().height(264.dp),
+                    userScrollEnabled = false,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    items(quickActions) { action ->
+                        Card(
+                            onClick = {
+                                if (action.title == "سند جديد") showVoucher = true
+                                else if (action.title == "حوالة جديدة") onNavigate("حوالة جديدة")
+                                else if (action.title == "صرف عملات") onNavigate("صرف عملات")
+                                else onNavigate(action.title)
+                            },
+                            modifier = Modifier.height(82.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            MeyarIcons.forQuickAction(action.title),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    action.title,
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text("الأرصدة والحسابات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+            }
+            item {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                    userScrollEnabled = false,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(accountCards) { card ->
+                        AccountBalanceCard(card, accounts, entries) {
+                            onNavigate(
+                                if (card.title == "العملاء") "العملاء"
+                                else if (card.title == "الموردون") "الموردون"
+                                else if (card.title == "الموظفون") "الموظفون"
+                                else card.title
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("الإصدار 1.0.0", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                        Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                        Text(
+                            "واتساب",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://wa.me/${DeveloperContact.PHONE}")
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                        Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                        Text(
+                            "تواصل معنا",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onNavigate("تواصل معنا") }
+                        )
+                        Text("  •  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                        Text(
+                            "مقترحات",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onNavigate("مقترحات") }
+                        )
+                    }
                 }
             }
         }
@@ -1151,20 +1481,87 @@ private fun AccountBalanceCard(card: AccountCard, accounts: List<AccountEntity>,
         formattedValue.length > 11 -> 13.sp
         else -> 15.sp
     }
-    Card(onClick = onClick, modifier = Modifier.height(94.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
-        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon(MeyarIcons.forAccountCard(card.title), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)); Text(card.title, fontWeight = FontWeight.Medium) }
+    val isDarkSurface = MaterialTheme.colorScheme.background.red < 0.25f
+    val accentColor = when (card.title) {
+        "العملاء" -> if (isDarkSurface) Color(0xFF4CE0B3) else Color(0xFF0E624E)
+        "الموردون" -> if (isDarkSurface) Color(0xFFF5B546) else Color(0xFFB7791F)
+        "الموظفون" -> if (isDarkSurface) Color(0xFF63B8DA) else Color(0xFF1E6B8A)
+        "الديون" -> if (isDarkSurface) Color(0xFFFF7A70) else Color(0xFFC0392B)
+        "الصرفيات" -> if (isDarkSurface) Color(0xFFFF9A62) else Color(0xFFC05621)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Card(
+        onClick = onClick,
+        modifier = Modifier.height(100.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = accentColor.copy(alpha = 0.13f),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                MeyarIcons.forAccountCard(card.title),
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Text(card.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                }
+            }
             Text(
                 formattedValue,
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.ExtraBold,
                 fontSize = valueFontSize,
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
-            Text("$count سجل", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = accentColor.copy(alpha = 0.10f)
+                ) {
+                    Text(
+                        "$count سجل",
+                        color = accentColor,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Icon(
+                    MeyarIcons.ChevronLeft,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
     }
 }
@@ -3863,7 +4260,7 @@ private fun AppLockScreen(
             modifier = Modifier.fillMaxWidth()
         )
         if (error.isNotBlank()) {
-            Text(error, color = Color(0xFFB54735), modifier = Modifier.padding(top = 8.dp))
+            Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
         }
         Button(
             enabled = !verifying && pin.length in 4..8,
@@ -3932,7 +4329,7 @@ private fun AppPinSetupDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true
                 )
-                if (error.isNotBlank()) Text(error, color = Color(0xFFB54735))
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {

@@ -11,12 +11,19 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val MeyarFontFamily = FontFamily.Default
+internal val MeyarFontFamily = FontFamily(
+    Font(R.font.tajawal_regular, FontWeight.Normal),
+    Font(R.font.tajawal_medium, FontWeight.Medium),
+    Font(R.font.tajawal_bold, FontWeight.SemiBold),
+    Font(R.font.tajawal_bold, FontWeight.Bold),
+    Font(R.font.tajawal_extrabold, FontWeight.ExtraBold)
+)
 
 internal val MeyarTypography = Typography(
     displaySmall = TextStyle(fontFamily = MeyarFontFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 38.sp),
@@ -45,39 +52,39 @@ internal fun meyarColorScheme(themeMode: String, systemDark: Boolean): ColorSche
     val isDark = themeMode == "داكن" || (themeMode == "تلقائي" && systemDark)
     if (isDark) {
         return darkColorScheme(
-            primary = Color(0xFF6AD1B2),
-            onPrimary = Color(0xFF06271D),
-            primaryContainer = Color(0xFF164336),
-            onPrimaryContainer = Color(0xFFBDF2DF),
-            secondary = Color(0xFF8CC4B4),
-            onSecondary = Color(0xFF0E2922),
-            secondaryContainer = Color(0xFF1F3932),
-            onSecondaryContainer = Color(0xFFCDE9DF),
-            tertiary = Color(0xFFF0B44D),
-            background = Color(0xFF0E1513),
-            onBackground = Color(0xFFE6EFEC),
-            surface = Color(0xFF16201D),
-            onSurface = Color(0xFFE6EFEC),
-            surfaceVariant = Color(0xFF202E2A),
-            onSurfaceVariant = Color(0xFFA6BBB4),
-            outline = Color(0xFF3E534C),
-            outlineVariant = Color(0xFF273732),
-            error = Color(0xFFF28B82),
-            onError = Color(0xFF420E0A),
-            errorContainer = Color(0xFF5A1D18),
+            primary = Color(0xFF4CE0B3),
+            onPrimary = Color(0xFF032319),
+            primaryContainer = Color(0xFF0F3D2F),
+            onPrimaryContainer = Color(0xFFBCFAE4),
+            secondary = Color(0xFF7CD4BE),
+            onSecondary = Color(0xFF08271F),
+            secondaryContainer = Color(0xFF19352D),
+            onSecondaryContainer = Color(0xFFCDEEE5),
+            tertiary = Color(0xFFF5B546),
+            background = Color(0xFF0A110F),
+            onBackground = Color(0xFFEBF3F0),
+            surface = Color(0xFF131D1A),
+            onSurface = Color(0xFFEBF3F0),
+            surfaceVariant = Color(0xFF1B2925),
+            onSurfaceVariant = Color(0xFF9EB5AE),
+            outline = Color(0xFF364D46),
+            outlineVariant = Color(0xFF21312C),
+            error = Color(0xFFFF7A70),
+            onError = Color(0xFF420A07),
+            errorContainer = Color(0xFF561814),
             onErrorContainer = Color(0xFFFFDAD6)
         )
     }
 
     val (primary, primaryContainer, onPrimaryContainer, secondary, background) = when (themeMode) {
         "أزرق" -> ColorTuple(
-            Color(0xFF285B8C), Color(0xFFD6E6F7), Color(0xFF0D2B48), Color(0xFF4F7EA8), Color(0xFFF3F6FA)
+            Color(0xFF1B4F8C), Color(0xFFD6E6FA), Color(0xFF082342), Color(0xFF3874B8), Color(0xFFF2F5FA)
         )
         "بنفسجي" -> ColorTuple(
-            Color(0xFF5E479E), Color(0xFFE6DEFA), Color(0xFF23134F), Color(0xFF7B63B8), Color(0xFFF6F4FA)
+            Color(0xFF54389C), Color(0xFFE8DFFC), Color(0xFF1E0D4A), Color(0xFF7356BD), Color(0xFFF5F3FA)
         )
         else -> ColorTuple(
-            Color(0xFF176B57), Color(0xFFD8EFE8), Color(0xFF08342A), Color(0xFF3B806D), Color(0xFFF4F7F6)
+            Color(0xFF0E624E), Color(0xFFD1EFE6), Color(0xFF052E23), Color(0xFF1B8A6E), Color(0xFFF2F6F5)
         )
     }
 
@@ -90,19 +97,19 @@ internal fun meyarColorScheme(themeMode: String, systemDark: Boolean): ColorSche
         onSecondary = Color.White,
         secondaryContainer = primaryContainer,
         onSecondaryContainer = onPrimaryContainer,
-        tertiary = Color(0xFFD89726),
+        tertiary = Color(0xFFE0961F),
         background = background,
-        onBackground = Color(0xFF15201D),
+        onBackground = Color(0xFF101C19),
         surface = Color.White,
-        onSurface = Color(0xFF15201D),
-        surfaceVariant = Color(0xFFEAF0EE),
-        onSurfaceVariant = Color(0xFF4E615C),
-        outline = Color(0xFF7E928C),
-        outlineVariant = Color(0xFFD5E0DC),
-        error = Color(0xFFB54735),
+        onSurface = Color(0xFF101C19),
+        surfaceVariant = Color(0xFFE7EFEC),
+        onSurfaceVariant = Color(0xFF4B615B),
+        outline = Color(0xFF768E87),
+        outlineVariant = Color(0xFFD0DDD9),
+        error = Color(0xFFC0392B),
         onError = Color.White,
-        errorContainer = Color(0xFFFBE7E3),
-        onErrorContainer = Color(0xFF5A1A10)
+        errorContainer = Color(0xFFFCE6E4),
+        onErrorContainer = Color(0xFF5E140E)
     )
 }
 

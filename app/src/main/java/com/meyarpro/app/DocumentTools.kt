@@ -347,30 +347,52 @@ internal fun escapeHtml(value: String): String = value
     .replace("\"", "&quot;")
     .replace("'", "&#39;")
 
-internal fun documentHtml(title: String, rows: List<Pair<String, String>>): String = """
+internal fun documentHtml(title: String, rows: List<Pair<String, String>>): String {
+    val generatedAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+    return """
     <!doctype html>
     <html lang="ar" dir="rtl">
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <style>
-        body { font-family: sans-serif; color: #202a27; padding: 28px; }
-        h1 { color: #176b57; font-size: 22px; border-bottom: 2px solid #176b57; padding-bottom: 12px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        td { border-bottom: 1px solid #dfe5e2; padding: 12px 8px; }
-        td:first-child { color: #64716c; width: 38%; }
-        .brand { color: #176b57; font-weight: bold; margin-bottom: 12px; }
+        body { font-family: sans-serif; color: #101c19; padding: 28px; background: #ffffff; margin: 0; }
+        .sheet-title-bar { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #0e624e; padding-bottom: 12px; margin-bottom: 18px; }
+        .brand { color: #0e624e; font-weight: 800; font-size: 13px; letter-spacing: 0.4px; }
+        h1 { color: #0e624e; font-size: 21px; margin: 4px 0 0 0; }
+        .meta { color: #4b615b; font-size: 11px; text-align: left; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 12px; border: 1px solid #d0ddd9; border-radius: 10px; overflow: hidden; }
+        th { background: #0e624e; color: #ffffff; text-align: right; padding: 11px 14px; font-size: 13px; }
+        td { border-bottom: 1px solid #e7efec; padding: 10px 14px; font-size: 13px; }
+        tr:nth-child(even) td { background: #f5f9f8; }
+        tr:last-child td { border-bottom: none; }
+        td:first-child { color: #4b615b; width: 40%; font-weight: 600; }
+        td:last-child { color: #101c19; font-weight: 700; }
+        .footer { margin-top: 26px; padding-top: 10px; border-top: 1px solid #d0ddd9; display: flex; justify-content: space-between; font-size: 10.5px; color: #64716c; }
       </style>
     </head>
     <body>
-      <div class="brand">معيار برو</div>
-      <h1>${escapeHtml(title)}</h1>
-      <table>${rows.joinToString("") { (label, value) ->
-          "<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>"
-      }}</table>
+      <div class="sheet-title-bar">
+        <div>
+          <div class="brand">تطبيق معيار برو المحاسبي</div>
+          <h1>${escapeHtml(title)}</h1>
+        </div>
+        <div class="meta">تاريخ الإصدار<br>${escapeHtml(generatedAt)}</div>
+      </div>
+      <table>
+        <thead><tr><th>البند</th><th>التفاصيل / القيمة</th></tr></thead>
+        <tbody>${rows.joinToString("") { (label, value) ->
+            "<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>"
+        }}</tbody>
+      </table>
+      <div class="footer">
+        <span>تم إنشاء هذا التقرير تلقائياً بواسطة معيار برو</span>
+        <span>${rows.size} بند</span>
+      </div>
     </body>
     </html>
-""".trimIndent()
+    """.trimIndent()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
